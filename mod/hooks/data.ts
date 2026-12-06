@@ -210,15 +210,21 @@ export async function readChain(cwd: string, read: ReadText): Promise<{ chain: C
   return { chain }
 }
 
+/** Bis AIBOS 0.8 gilt der alte Hub aibex-aios als aibex-aibos (Spec 06, Hubs). */
+function hubName(name: string): string {
+  return name === 'aibex-aios' ? 'aibex-aibos' : name
+}
+
 function hubEntries(list: Yaml | undefined, origin: 'Vault' | 'Home'): Hub[] {
   if (!Array.isArray(list)) return []
   const out: Hub[] = []
   for (const item of list) {
     if (typeof item === 'string') {
-      out.push({ name: item, url: `https://github.com/${item}`, origin })
+      const name = hubName(item)
+      out.push({ name, url: `https://github.com/${name}`, origin })
     } else if (item && typeof item === 'object' && !Array.isArray(item)) {
       for (const [name, url] of Object.entries(item)) {
-        out.push({ name, url: String(url), origin })
+        out.push({ name: hubName(name), url: String(url), origin })
       }
     }
   }
@@ -267,7 +273,7 @@ export async function readPackages(chain: ConfigFile[], read: ReadText): Promise
     if (!list || typeof list !== 'object' || Array.isArray(list)) continue
     for (const [name, entry] of Object.entries(list)) {
       const e = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : {}
-      const source = typeof e.hub === 'string' ? e.hub : typeof e.from === 'string' ? `from ${e.from}` : ''
+      const source = typeof e.hub === 'string' ? hubName(e.hub) : typeof e.from === 'string' ? `from ${e.from}` : ''
       packages.push({ name, version: String(e.version ?? ''), source, project: c.dir })
     }
   }

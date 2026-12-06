@@ -146,3 +146,12 @@ test('nicht lesbare Datei wird zum Hinweis', async () => {
   expect(d.settings.at(-1)?.error).toBe('/h/.aibos/config.yaml nicht lesbar')
   expect(d.hubs.map(h => h.origin)).toEqual(['Vault', 'Vault'])
 })
+
+test('aibex-aios gilt bis 0.8 als aibex-aibos', async () => {
+  const d = await readData('/v', '/h', reader({
+    '/v/.aibos/config.yaml': 'aibos: 0.7.3\nhubs:\n  - aibex-aios\n',
+    '/v/.aibos/lock.yaml': 'packages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aios\n',
+  }))
+  expect(d.hubs).toEqual([{ name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'Vault' }])
+  expect(d.packages[0]?.source).toBe('aibex-aibos')
+})
