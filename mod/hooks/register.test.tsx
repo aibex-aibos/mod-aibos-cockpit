@@ -31,6 +31,7 @@ function world(on: any) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.status', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('fs.read', (_: any, e: any) => {
     calls.push(`read ${e.path}`)
     const text = FILES[e.path]
@@ -89,4 +90,87 @@ test('Zugende eines Subagenten sammelt nicht', async ($, on) => {
   await $.turn.complete({ ...TURN, agentId: 'a1' })
   await clock.settle()
   expect(calls).toEqual([])
+})
+
+// Leiste (Spec 01, Leiste; Memo 16, Schritt 5; F7, F5, F30).
+
+const PANE_PROPS = {
+  plugin: 'aibos-cockpit',
+  component: 'Pane',
+  requestId: 'aibos-cockpit',
+  props: {
+    title: 'AIBOS Cockpit',
+    isFocused: false,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+async function started($: any, on: any) {
+  const w = world(on)
+  await $.session.start({ cwd: '/v', surface: 'desktop', isInteractive: true })
+  await w.clock.settle()
+  return w
+}
+
+test('Leiste: Abschnitte in der Reihenfolge F7, Workspaces zugeklappt', async ($, on) => {
+  await started($, on)
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  const titles: string[] = []
+  for (const id of ['hubs', 'bausteine', 'einstellungen', 'workspaces']) {
+    titles.push(String((await ui.find({ key: `toggle-${id}` }))?.text ?? ''))
+  }
+  expect(titles).toEqual(['▾ Hubs (1)', '▾ Bausteine (2)', '▾ Einstellungen (2)', '▸ Workspaces (1)'])
+  expect(await ui.find({ type: 'Text', text: /skill-memo 6\.1\.0/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^v \/v$/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Leiste: Klappen zeigt die Workspaces, Zeichnen ruft weder $.fs noch $.process (F30)', async ($, on) => {
+  const { calls } = await started($, on)
+  calls.length = 0
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'toggle-workspaces' })
+  expect(String((await ui.find({ key: 'toggle-workspaces' }))?.text)).toBe('▾ Workspaces (1)')
+  expect(await ui.find({ type: 'Text', text: /\/v/ })).toBeTruthy()
+  await ui.press({ key: 'toggle-hubs' })
+  expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('▸ Hubs (1)')
+  expect(calls).toEqual([])
+  await ui.unmount()
+})
+
+test('Leiste: ↻ sammelt neu, mit Suche', async ($, on) => {
+  const { calls, clock } = await started($, on)
+  calls.length = 0
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'refresh' })
+  await clock.settle()
+  expect(calls).toContain('run /h/.aibos/bin/aibos --vaults')
+  await ui.unmount()
+})
+
+test('Leiste: Hinweis im Abschnitt, die anderen bleiben (F5)', async ($, on) => {
+  FILES['/v/.aibos/lock.yaml'] = 'packages:\n  a: 1\n    b: 2'
+  try {
+    await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    expect(await ui.find({ type: 'Text', text: /lock\.yaml nicht lesbar/ })).toBeTruthy()
+    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('▾ Hubs (1)')
+    await ui.unmount()
+  } finally {
+    FILES['/v/.aibos/lock.yaml'] = 'schema: 1\npackages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aibos\n'
+  }
+})
+
+test('Leiste: nur in der Desktop-App', async ($, on) => {
+  on('ui.render', ($: any, e: any) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  await started($, on)
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'terminal' })
+  expect(await ui.find({ key: 'toggle-hubs' })).toBeFalsy()
+  await ui.unmount()
 })

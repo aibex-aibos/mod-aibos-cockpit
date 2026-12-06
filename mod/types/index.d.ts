@@ -45,8 +45,11 @@ export type Blueprint = {
   collectedAt?: number
 }
 
+/** Welche Abschnitte aufgeklappt sind. */
+export type OpenSections = { [S in CockpitSection]: boolean }
+
 declare module 'claude-code' {
   interface PluginState {
-    'aibos-cockpit': { blueprint: Shaped<Blueprint> }
+    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections> }
   }
 }
