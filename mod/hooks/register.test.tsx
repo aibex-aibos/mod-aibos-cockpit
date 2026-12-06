@@ -16,6 +16,28 @@ const EMPTY: Blueprint = { workspaces: [], isSearched: false, isCollecting: fals
 let written: Blueprint = EMPTY
 
 
+// Ordner für den Baum: Name und Art je Eintrag.
+const DIRS: Record<string, { name: string; kind: 'file' | 'dir' }[]> = {
+  '/v': [
+    { name: 'README.md', kind: 'file' },
+    { name: '.aibos', kind: 'dir' },
+    { name: '@Secret', kind: 'dir' },
+    { name: '@Memo', kind: 'dir' },
+    { name: 'P-Projekt', kind: 'dir' },
+    { name: 'lose', kind: 'dir' },
+    { name: '@Package', kind: 'dir' },
+  ],
+  '/v/@Package': [{ name: 'aios-installer', kind: 'dir' }],
+  '/v/@Package/aios-installer': [],
+  '/v/@Package/aios-installer/.git': [],
+  '/v/P-Projekt': [{ name: 'notiz.md', kind: 'file' }],
+  '/v/P-Projekt/@': [],
+  '/v/P-Projekt/.git': [],
+  '/v/@Memo': [],
+  '/v/lose': [{ name: 'ein-sehr-langer-ordnername-damit-der-pfad-deutlich-laenger-als-vierundsechzig-zeichen-wird', kind: 'dir' }],
+  '/v/lose/ein-sehr-langer-ordnername-damit-der-pfad-deutlich-laenger-als-vierundsechzig-zeichen-wird': [],
+}
+
 const VAULTS = '=> 1 vault\n   aibos 0.7.3  /v  (session)\n'
 
 function world(on: any) {
@@ -31,7 +53,15 @@ function world(on: any) {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.status', () => ({ value: undefined }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('prompt.fill', (_: any, e: any) => {
+    calls.push(`fill ${e.text}`)
+    return { isFilled: true }
+  })
+  const opened: string[] = []
+  on('ui.open', (_: any, e: any) => {
+    opened.push(`${e.id} ${e.title}`)
+    return { value: { isPlaced: true } }
+  })
   on('fs.read', (_: any, e: any) => {
     calls.push(`read ${e.path}`)
     const text = FILES[e.path]
@@ -40,14 +70,21 @@ function world(on: any) {
   })
   on('fs.stat', (_: any, e: any) => {
     calls.push(`stat ${e.path}`)
+    if (DIRS[e.path]) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } }
     if (FILES[e.path] === undefined) throw new Error(`stat ${e.path} failed: ENOENT`)
-    return { value: { kind: 'file', size: 1, mtimeMs: 0 } }
+    return { value: { kind: 'file', size: 1, mtimeMs: 0, isLink: false } }
+  })
+  on('fs.list', (_: any, e: any) => {
+    calls.push(`list ${e.path}`)
+    const entries = DIRS[e.path]
+    if (!entries) throw new Error(`list ${e.path} failed: ENOENT`)
+    return { value: entries.map(x => ({ ...x, size: 0, mtimeMs: 0, isLink: false })) }
   })
   on('process.run', (_: any, e: any) => {
     calls.push(`run ${e.argv.join(' ')}`)
     return { value: { exitCode: 0, stdout: VAULTS, stderr: '' } }
   })
-  return { clock, calls }
+  return { clock, calls, opened }
 }
 
 const TURN = { answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'completed' } as any
@@ -124,7 +161,7 @@ test('Leiste: Abschnitte in der Reihenfolge F7, Workspaces zugeklappt', async ($
     titles.push(String((await ui.find({ key: `toggle-${id}` }))?.text ?? ''))
     chevrons.push(String((await ui.find({ key: `chevron-${id}` }))?.text ?? ''))
   }
-  expect(titles).toEqual(['Hubs (1)', 'Bausteine (2)', 'Einstellungen (2)', 'Workspaces (1)'])
+  expect(titles).toEqual(['🌐 Hubs (1)', '🧩 Bausteine (2)', '⚙️ Einstellungen (2)', '🏵️ Workspaces (1)'])
   expect(chevrons).toEqual(['▾', '▾', '▾', '▸'])
   expect(await ui.find({ type: 'Text', text: /^Skills$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
@@ -163,7 +200,7 @@ test('Leiste: Hinweis im Abschnitt, die anderen bleiben (F5)', async ($, on) => 
     await started($, on)
     const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
     expect(await ui.find({ type: 'Text', text: /lock\.yaml nicht lesbar/ })).toBeTruthy()
-    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('Hubs (1)')
+    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('🌐 Hubs (1)')
     await ui.unmount()
   } finally {
     FILES['/v/.aibos/lock.yaml'] = 'schema: 1\npackages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aibos\n'
@@ -178,5 +215,99 @@ test('Leiste: nur in der Desktop-App', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'terminal' })
   expect(await ui.find({ key: 'toggle-hubs' })).toBeFalsy()
+  await ui.unmount()
+})
+
+// Baum (Spec 01, Baum; Schritt 6).
+
+async function openTree($: any, on: any) {
+  const w = await started($, on)
+  w.calls.length = 0
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'chevron-workspaces' })
+  await ui.press({ key: 'dir:/v' })
+  await w.clock.settle()
+  return { ...w, ui }
+}
+
+test('Baum: Workspace aufklappen liest eine Ebene, mit Symbolen und ohne Verborgenes', async ($, on) => {
+  const { ui, calls, clock } = await openTree($, on)
+  expect(calls).toContain('list /v')
+  expect(calls.filter(c => c.startsWith('list ')).length).toBe(1)
+  expect(String((await ui.find({ key: 'dir:/v/@Memo' }))?.text)).toBe('▸ 🗄️ @Memo')
+  expect(String((await ui.find({ key: 'dir:/v/P-Projekt' }))?.text)).toBe('▸ 🗂️ P-Projekt ⚜️')
+  expect(String((await ui.find({ key: 'dir:/v/lose' }))?.text)).toBe('▸ 📁 lose')
+  await ui.press({ key: 'dir:/v/@Package' })
+  await clock.settle()
+  expect(String((await ui.find({ key: 'dir:/v/@Package/aios-installer' }))?.text)).toBe('▸ 🎁 aios-installer ⚜️')
+  expect(await ui.find({ key: 'file:/v/README.md' })).toBeTruthy()
+  expect(await ui.find({ key: 'dir:/v/@Secret' })).toBeFalsy()
+  expect(await ui.find({ key: 'dir:/v/.aibos' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Baum: Unterordner aufklappen, Zuklappen nimmt ihn mit', async ($, on) => {
+  const { ui, clock } = await openTree($, on)
+  await ui.press({ key: 'dir:/v/P-Projekt' })
+  await clock.settle()
+  expect(await ui.find({ key: 'file:/v/P-Projekt/notiz.md' })).toBeTruthy()
+  await ui.press({ key: 'dir:/v' })
+  expect(await ui.find({ key: 'dir:/v/P-Projekt' })).toBeFalsy()
+  await ui.press({ key: 'dir:/v' })
+  await clock.settle()
+  expect(String((await ui.find({ key: 'dir:/v/P-Projekt' }))?.text)).toBe('▸ 🗂️ P-Projekt ⚜️')
+  await ui.unmount()
+})
+
+test('Baum: Zugende liest die aufgeklappten Ebenen neu, Zeichnen liest nichts', async ($, on) => {
+  const { ui, clock, calls } = await openTree($, on)
+  calls.length = 0
+  await ui.press({ key: 'toggle-hubs' })
+  expect(calls).toEqual([])
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(calls).toContain('list /v')
+  expect(calls.some(c => c.startsWith('run '))).toBe(false)
+  await ui.unmount()
+})
+
+test('Ansicht: Klick auf eine Datei zeigt sie nur lesend im eigenen Pane, ohne Rückfrage', async ($, on) => {
+  FILES['/v/README.md'] = '# Hallo\n'
+  try {
+    const { ui, clock, calls, opened } = await openTree($, on)
+    calls.length = 0
+    await ui.press({ key: 'file:/v/README.md' })
+    await clock.settle()
+    expect(opened).toContain('aibos-cockpit-file README.md')
+    expect(calls).toEqual(['stat /v/README.md', 'read /v/README.md'])
+    const view = await $.ui.mount({ ...PANE_PROPS, requestId: 'aibos-cockpit-file', surface: 'desktop' })
+    expect(await view.find({ type: 'Markdown', text: '# Hallo\n' })).toBeTruthy()
+    await view.unmount()
+    await ui.unmount()
+  } finally {
+    delete FILES['/v/README.md']
+  }
+})
+
+test('Menü: ⋯ am Ordner, „Session starten“ schreibt den Auftrag ins Eingabefeld', async ($, on) => {
+  const { ui, calls } = await openTree($, on)
+  expect(await ui.find({ key: 'start:/v/P-Projekt' })).toBeFalsy()
+  await ui.press({ key: 'menu:/v/P-Projekt' })
+  expect(await ui.find({ key: 'start:/v/P-Projekt' })).toBeTruthy()
+  calls.length = 0
+  await ui.press({ key: 'start:/v/P-Projekt' })
+  expect(calls).toEqual(['fill Starte eine Session in /v/P-Projekt'])
+  expect(await ui.find({ key: 'start:/v/P-Projekt' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Baum: lange Pfade zeichnen (scope höchstens 64 Zeichen)', async ($, on) => {
+  const { ui, clock } = await openTree($, on)
+  await ui.press({ key: 'dir:/v/lose' })
+  await clock.settle()
+  const long = '/v/lose/ein-sehr-langer-ordnername-damit-der-pfad-deutlich-laenger-als-vierundsechzig-zeichen-wird'
+  expect(await ui.find({ key: `dir:${long}` })).toBeTruthy()
+  await ui.press({ key: `menu:${long}` })
+  expect(await ui.find({ key: `start:${long}` })).toBeTruthy()
   await ui.unmount()
 })

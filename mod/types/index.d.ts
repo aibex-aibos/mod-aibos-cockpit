@@ -45,11 +45,44 @@ export type Blueprint = {
   collectedAt?: number
 }
 
+/** Ein Eintrag einer Ebene im Baum (Spec 01, Baum). */
+export type TreeEntry = {
+  name: string
+  path: string
+  isDir: boolean
+  /** Ordner mit `@/`. */
+  isProject: boolean
+  /** Ordner mit einem Eintrag `.git`. */
+  isGit: boolean
+}
+
+export type TreeLevel = { entries: TreeEntry[]; error?: string }
+
+export type Tree = {
+  /** Aufgeklappte Ordner, je Pfad; ein Workspace mit seiner Vault-Root. */
+  open: { [path: string]: boolean }
+  /** Zuletzt gelesene Ebenen, je Pfad des Ordners. */
+  levels: { [path: string]: TreeLevel }
+  /** Ordner, dessen Menü (⋯) offen ist. */
+  menu?: string
+}
+
+/** Die Datei, die das Pane der Ansicht zeigt: nur lesend. */
+export type Viewer = {
+  path?: string
+  text?: string
+  /** Hinweis statt des Inhalts (nicht lesbar, Binärdatei). */
+  error?: string
+  /** Nur der Anfang der Datei ist gelesen. */
+  isCut: boolean
+  isReading: boolean
+}
+
 /** Welche Abschnitte aufgeklappt sind. */
 export type OpenSections = { [S in CockpitSection]: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections> }
+    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections>; tree: Shaped<Tree>; viewer: Shaped<Viewer> }
   }
 }

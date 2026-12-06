@@ -1,12 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Blueprint, CockpitSection, OpenSections, Package } from '../types'
+import type { Blueprint, CockpitSection, OpenSections, Package, Tree, TreeEntry, Viewer } from '../types'
 import { readData, type ReadText } from './data'
+import { closing, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
 import { findWorkspaces, type Exists, type RunAibos } from './workspaces'
 
 // AIBOS Cockpit (mod-aibos-cockpit 0.1.0), Spezifikation: MMC-Cockpit, @Spec/01.
-// Schritt 4: Blaupause in $.state und Sammeln. Schritt 5: Leiste. Gesammelt wird nie im Zeichnen und nie
+// Schritt 4: Blaupause in $.state und Sammeln. Schritt 5: Leiste. Schritt 6: Baum. Gesammelt wird nie im Zeichnen und nie
 // im Session-Start selbst, sondern danach über $.clock.after (Spec 01, Sammeln und Blaupause).
 
 const EMPTY: Blueprint = { workspaces: [], isSearched: false, isCollecting: false }
@@ -22,13 +23,33 @@ export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as con
   shape: 'sections-1',
 })
 
+// Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
+const NO_TREE: Tree = { open: {}, levels: {} }
+export const tree = atom({ plugin: 'aibos-cockpit', key: 'tree' } as const, NO_TREE, { shape: 'tree-1' })
+
+// Symbole im Baum: Projektordner (mit `@/`), Paket-Repo (Ordner direkt in `@Package`), Schublade (Name mit `@`),
+// anderer Ordner; Dateien ohne.
+// Ein Git-Repo trägt sein Symbol rechts am Namen.
+const ICON_PROJECT = '🗂️'
+const ICON_PACKAGE = '🎁'
+const ICON_DRAWER = '🗄️'
+const ICON_FOLDER = '📁'
+const ICON_GIT = '⚜️'
+// Ein Workspace trägt dasselbe Symbol wie der Abschnitt Workspaces.
+const ICON_WORKSPACE = '🏵️'
+
+// Ansicht einer Datei aus dem Baum, nur lesend, in einem eigenen Pane.
+const NO_VIEW: Viewer = { isCut: false, isReading: false }
+export const viewer = atom({ plugin: 'aibos-cockpit', key: 'viewer' } as const, NO_VIEW, { shape: 'viewer-1' })
+export const VIEW_PANE = 'aibos-cockpit-file'
+
 export const PANE = 'aibos-cockpit'
 const TITLE = 'AIBOS Cockpit'
-const ORDER: { id: CockpitSection; title: string }[] = [
-  { id: 'hubs', title: 'Hubs' },
-  { id: 'bausteine', title: 'Bausteine' },
-  { id: 'einstellungen', title: 'Einstellungen' },
-  { id: 'workspaces', title: 'Workspaces' },
+const ORDER: { id: CockpitSection; title: string; icon: string }[] = [
+  { id: 'hubs', title: 'Hubs', icon: '🌐' },
+  { id: 'bausteine', title: 'Bausteine', icon: '🧩' },
+  { id: 'einstellungen', title: 'Einstellungen', icon: '⚙️' },
+  { id: 'workspaces', title: 'Workspaces', icon: '🏵️' },
 ]
 
 // Graue Fläche der Titelzeilen, halbtransparent, damit sie im hellen und im dunklen Modus passt.
@@ -76,8 +97,98 @@ async function collect($: any, search: boolean): Promise<void> {
     next = {}
     await $.ui.status(`AIBOS Cockpit: Sammeln gescheitert (${err instanceof Error ? err.message : String(err)})`)
   }
+  // Die aufgeklappten Ebenen des Baums neu lesen (Spec 01, Sammeln und Blaupause).
+  const t = await read($, tree)
+  await Promise.all(Object.keys(t.open).map(path => loadLevel($, path)))
   const collectedAt: number = await $.clock.now()
   await update($, blueprint, b => ({ ...b, ...next, isCollecting: false, collectedAt }))
+}
+
+/** Liest eine Ebene des Baums in die Blaupause. Wirft nie. */
+async function loadLevel($: any, path: string): Promise<void> {
+  const kindOf: KindOf = async p => {
+    try {
+      return (await $.fs.stat(p)).kind
+    } catch {
+      return null
+    }
+  }
+  const level = await readLevel(path, p => $.fs.list(p), kindOf)
+  await update($, tree, t => ({ ...t, levels: { ...t.levels, [path]: level } }))
+}
+
+/** Öffnet oder schließt das Menü eines Ordners. */
+function toggleMenu($: any, path: string): Promise<unknown> {
+  return update($, tree, t => ({ ...t, menu: t.menu === path ? undefined : path }))
+}
+
+/** Menüpunkt „Session starten“: schreibt den Auftrag ins Eingabefeld; abgeschickt wird von Hand. */
+async function startSession($: any, path: string): Promise<void> {
+  await update($, tree, t => ({ ...t, menu: undefined }))
+  await $.prompt.fill({ text: `Starte eine Session in ${path}` })
+}
+
+/** Zeile eines Ordners: Klick klappt, beim Hovern erscheint ⋯ mit dem Menü darunter. */
+function folderRow($: any, el: any, path: string, label: any, t: Tree): any[] {
+  const { Box, Button } = el
+  const isOpen = !!t.open[path]
+  const scope = scopeOf('row', path)
+  const rows: any[] = [
+    <Box flexDirection="row" gap={1} hover={{ scope }}>
+      <Button key={`dir:${path}`} plain onPress={() => toggleFolder($, path)}>
+        {isOpen ? '▾ ' : '▸ '}
+        {label}
+      </Button>
+      <Box {...(t.menu === path ? {} : { display: 'none', hover: { scope, display: 'flex' } })}>
+        <Button key={`menu:${path}`} plain dimColor onPress={() => toggleMenu($, path)}>
+          ⋯
+        </Button>
+      </Box>
+    </Box>,
+  ]
+  if (t.menu === path) {
+    rows.push(
+      <Box flexDirection="column" paddingLeft={2} paddingX={1} borderStyle="round" borderDimColor>
+        <Button key={`start:${path}`} plain onPress={() => startSession($, path)}>
+          Session starten
+        </Button>
+      </Box>,
+    )
+  }
+  return rows
+}
+
+/** Zeigt eine Datei nur lesend im Pane der Ansicht, ohne Rückfrage. Wirft nie. */
+async function showFile($: any, path: string): Promise<void> {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  await update($, viewer, () => ({ path, isCut: false, isReading: true }))
+  $.ui.open({ id: VIEW_PANE, title: name }).catch(() => undefined)
+  let next: Viewer
+  try {
+    const size: number = (await $.fs.stat(path)).size
+    const text: string = await $.fs.read(path, { length: VIEW_BYTES })
+    next = text.includes('\u0000')
+      ? { path, error: 'Binärdatei, keine Anzeige', isCut: false, isReading: false }
+      : { path, text, isCut: size > VIEW_BYTES, isReading: false }
+  } catch (err) {
+    next = { path, error: `nicht lesbar (${err instanceof Error ? err.message : String(err)})`, isCut: false, isReading: false }
+  }
+  await update($, viewer, v => (v.path === path ? next : v))
+}
+
+/** Klappt einen Ordner auf und liest seine Ebene, oder klappt ihn mit allem darunter zu. */
+async function toggleFolder($: any, path: string): Promise<void> {
+  let isOpening = false
+  await update($, tree, t => {
+    if (!t.open[path]) {
+      isOpening = true
+      return { ...t, open: { ...t.open, [path]: true } }
+    }
+    const open = { ...t.open }
+    for (const p of closing(open, path)) delete open[p]
+    return { ...t, open }
+  })
+  if (isOpening) await loadLevel($, path)
 }
 
 /** Reiht ein Sammeln ein; der Aufrufer wartet nicht darauf. */
@@ -89,6 +200,13 @@ function schedule($: any, search: boolean): Promise<void> {
 /** Sammeln wie beim Start (Knopf ↻, `/cockpit`). */
 export function refresh($: any): Promise<void> {
   return schedule($, true)
+}
+
+/** Kurzer, fester Name für einen Hover-Bereich: `scope` hat höchstens 64 Zeichen, Pfade sind länger. */
+function scopeOf(prefix: string, text: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+  return `${prefix}-${(h >>> 0).toString(16)}`
 }
 
 /** Ein Pfad relativ zum Ordner über der Vault-Root, etwa `§AIBOS/M-Module`; sonst unverändert. */
@@ -132,18 +250,90 @@ function groupPackages(packages: Package[], assistant: string | undefined): { ti
   return order.filter(t => groups.has(t)).map(title => ({ title, items: groups.get(title) ?? [] }))
 }
 
+/** Symbol eines Ordners im Baum. */
+function folderIcon(entry: TreeEntry): string {
+  if (entry.isProject) return ICON_PROJECT
+  if (entry.path.endsWith(`/@Package/${entry.name}`)) return ICON_PACKAGE
+  if (entry.name.startsWith('@')) return ICON_DRAWER
+  return ICON_FOLDER
+}
+
+/** Die Zeilen unter einem aufgeklappten Ordner, rekursiv, nur aus dem Zustand des Baums. */
+function levelRows($: any, el: any, path: string, t: Tree): any[] {
+  const { Box, Text, Button } = el
+  const level = t.levels[path]
+  if (!level) return [<Text dimColor>liest …</Text>]
+  const rows: any[] = []
+  if (level.error) rows.push(<Text dimColor>⚠ {level.error}</Text>)
+  else if (level.entries.length === 0) rows.push(<Text dimColor>leer</Text>)
+  for (const entry of level.entries) {
+    if (!entry.isDir) {
+      rows.push(
+        <Box paddingLeft={2}>
+          <Button key={`file:${entry.path}`} plain onPress={() => showFile($, entry.path)}>
+            <Text>{entry.name}</Text>
+          </Button>
+        </Box>,
+      )
+      continue
+    }
+    const isOpen = !!t.open[entry.path]
+    const label = (
+      <Text>
+        {folderIcon(entry)} {entry.name}
+        {entry.isGit ? ` ${ICON_GIT}` : ''}
+      </Text>
+    )
+    rows.push(...folderRow($, el, entry.path, label, t))
+    if (isOpen) {
+      rows.push(
+        <Box flexDirection="column" paddingLeft={2}>
+          {levelRows($, el, entry.path, t)}
+        </Box>,
+      )
+    }
+  }
+  return rows
+}
+
+/** Die Zeilen des Abschnitts Workspaces: je Workspace ein Baum ab seiner Vault-Root. */
+function workspaceRows($: any, el: any, b: Blueprint, t: Tree): any[] {
+  const { Box, Text, Button } = el
+  const rows: any[] = []
+  if (b.workspacesError) rows.push(<Text dimColor>⚠ {b.workspacesError}</Text>)
+  else if (!b.isSearched) rows.push(<Text dimColor>noch nicht gesucht</Text>)
+  else if (b.workspaces.length === 0) rows.push(<Text dimColor>keine Workspaces gefunden</Text>)
+  for (const w of b.workspaces) {
+    const isOpen = !!t.open[w.root]
+    const label = (
+      <Text>
+        {ICON_WORKSPACE} {w.name} <Text dimColor>{w.root}</Text>
+      </Text>
+    )
+    rows.push(...folderRow($, el, w.root, label, t))
+    if (isOpen) {
+      rows.push(
+        <Box flexDirection="column" paddingLeft={2}>
+          {levelRows($, el, w.root, t)}
+        </Box>,
+      )
+    }
+  }
+  return rows
+}
+
 /** Die Zeilen eines Abschnitts, nur aus der Blaupause (Spec 01: Zeichnen ohne $.fs und $.process). */
-function sectionBody(el: any, id: CockpitSection, b: Blueprint): any[] {
+function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree): any[] {
   const { Box, Text, Link } = el
   const hint = (text: string) => <Text dimColor>⚠ {text}</Text>
   const d = b.data
+  // Namen im Baum brechen nicht um; die Zeilen behalten ihre Breite und scrollen seitlich.
   if (id === 'workspaces') {
-    const rows: any[] = []
-    if (b.workspacesError) rows.push(hint(b.workspacesError))
-    else if (!b.isSearched) rows.push(<Text dimColor>noch nicht gesucht</Text>)
-    else if (b.workspaces.length === 0) rows.push(<Text dimColor>keine Workspaces gefunden</Text>)
-    for (const w of b.workspaces) rows.push(<Text>{w.name} <Text dimColor>{w.root}</Text></Text>)
-    return rows
+    return [
+      <Box flexDirection="column" overflowX="scroll">
+        {workspaceRows($, el, b, t)}
+      </Box>,
+    ]
   }
   if (!d) return [<Text dimColor>noch nicht gesammelt</Text>]
   if (id === 'hubs') {
@@ -161,7 +351,7 @@ function sectionBody(el: any, id: CockpitSection, b: Blueprint): any[] {
     for (const group of groupPackages(d.packages, d.assistant)) {
       rows.push(<Text bold>{group.title}</Text>)
       for (const item of group.items) {
-        const scope = `pkg-${item.key}`
+        const scope = scopeOf('pkg', item.key)
         rows.push(
           <Box flexDirection="column" paddingLeft={2} hover={{ scope }}>
             <Text>
@@ -232,6 +422,25 @@ export const register: Register = on => {
     return done
   })
 
+  on('ui.render', { component: 'Pane', requestId: VIEW_PANE }, async ($, e, next) => {
+    if (e.surface !== 'desktop') return next(e)
+    const { Box, Text, Markdown } = $.ui.resolve(e)
+    const v = await read($, viewer)
+    if (!v.path) return <Text dimColor>keine Datei gewählt</Text>
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text dimColor wrap="truncate-start">{v.path}</Text>
+        {v.isReading ? (
+          <Text dimColor>liest …</Text>
+        ) : v.error ? (
+          <Text dimColor>⚠ {v.error}</Text>
+        ) : (
+          <Markdown text={viewText(v.path, v.text ?? '', v.isCut)} />
+        )}
+      </Box>
+    )
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     // Nur die Desktop-App zeichnet das Cockpit (Spec 01, Grenzen).
     if (e.surface !== 'desktop') return next(e)
@@ -239,13 +448,14 @@ export const register: Register = on => {
     const { Box, Text, Button } = el
     const b = await read($, blueprint)
     const open = await read($, sections)
+    const t = await read($, tree)
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={1}>
           <Button key="refresh" onPress={() => refresh($)}>↻</Button>
           <Text dimColor>{b.isCollecting ? 'sammelt …' : b.collectedAt ? 'aktuell' : 'noch nicht gesammelt'}</Text>
         </Box>
-        {ORDER.map(({ id, title }) => {
+        {ORDER.map(({ id, title, icon }) => {
           const n = countOf(id, b)
           return (
             <Box flexDirection="column">
@@ -260,6 +470,7 @@ export const register: Register = on => {
                 hover={{ backgroundColor: HEADER_BG_HOVER }}
               >
                 <Button key={`toggle-${id}`} plain onPress={() => toggle($, id)}>
+                  <Text size="heading">{icon} </Text>
                   <Text size="heading" weight="semibold">{title}</Text>
                   {n === undefined ? '' : <Text size="heading" dimColor> ({n})</Text>}
                 </Button>
@@ -269,7 +480,7 @@ export const register: Register = on => {
               </Box>
               {open[id] && (
                 <Box flexDirection="column" paddingLeft={2}>
-                  {sectionBody(el, id, b)}
+                  {sectionBody($, el, id, b, t)}
                 </Box>
               )}
             </Box>
