@@ -119,11 +119,17 @@ test('Leiste: Abschnitte in der Reihenfolge F7, Workspaces zugeklappt', async ($
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   const titles: string[] = []
+  const chevrons: string[] = []
   for (const id of ['hubs', 'bausteine', 'einstellungen', 'workspaces']) {
     titles.push(String((await ui.find({ key: `toggle-${id}` }))?.text ?? ''))
+    chevrons.push(String((await ui.find({ key: `chevron-${id}` }))?.text ?? ''))
   }
-  expect(titles).toEqual(['▾ Hubs (1)', '▾ Bausteine (2)', '▾ Einstellungen (2)', '▸ Workspaces (1)'])
-  expect(await ui.find({ type: 'Text', text: /skill-memo 6\.1\.0/ })).toBeTruthy()
+  expect(titles).toEqual(['Hubs (1)', 'Bausteine (2)', 'Einstellungen (2)', 'Workspaces (1)'])
+  expect(chevrons).toEqual(['▾', '▾', '▾', '▸'])
+  expect(await ui.find({ type: 'Text', text: /^Skills$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Assistenten$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^anja · aktiv$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^v \/v$/ })).toBeFalsy()
   await ui.unmount()
 })
@@ -132,11 +138,11 @@ test('Leiste: Klappen zeigt die Workspaces, Zeichnen ruft weder $.fs noch $.proc
   const { calls } = await started($, on)
   calls.length = 0
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
-  await ui.press({ key: 'toggle-workspaces' })
-  expect(String((await ui.find({ key: 'toggle-workspaces' }))?.text)).toBe('▾ Workspaces (1)')
+  await ui.press({ key: 'chevron-workspaces' })
+  expect(String((await ui.find({ key: 'chevron-workspaces' }))?.text)).toBe('▾')
   expect(await ui.find({ type: 'Text', text: /\/v/ })).toBeTruthy()
   await ui.press({ key: 'toggle-hubs' })
-  expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('▸ Hubs (1)')
+  expect(String((await ui.find({ key: 'chevron-hubs' }))?.text)).toBe('▸')
   expect(calls).toEqual([])
   await ui.unmount()
 })
@@ -157,7 +163,7 @@ test('Leiste: Hinweis im Abschnitt, die anderen bleiben (F5)', async ($, on) => 
     await started($, on)
     const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
     expect(await ui.find({ type: 'Text', text: /lock\.yaml nicht lesbar/ })).toBeTruthy()
-    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('▾ Hubs (1)')
+    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('Hubs (1)')
     await ui.unmount()
   } finally {
     FILES['/v/.aibos/lock.yaml'] = 'schema: 1\npackages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aibos\n'
