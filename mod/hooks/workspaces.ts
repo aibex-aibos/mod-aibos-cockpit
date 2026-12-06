@@ -3,6 +3,8 @@
 // deren Ordner eine `.aibos/workspace.yaml` hat. Reine Funktionen: Aufruf und
 // Prüfung kommen von außen (in der Mod $.process.run und $.fs.stat).
 
+import type { Workspace } from '../types'
+
 export type RunResult = { exitCode: number; stdout: string; stderr: string }
 /** Ruft `aibos` mit den Argumenten auf. */
 export type RunAibos = (args: string[]) => Promise<RunResult>
@@ -10,7 +12,6 @@ export type RunAibos = (args: string[]) => Promise<RunResult>
 export type Exists = (path: string) => Promise<boolean>
 
 export type Vault = { status: string; root: string }
-export type Workspace = { name: string; root: string }
 
 const LINE = /^\s+(aibos \S+|none|missing)\s+(\/.*?)(?: {2}\(([^)]*)\))?\s*$/
 

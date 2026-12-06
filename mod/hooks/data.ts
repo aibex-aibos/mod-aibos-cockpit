@@ -1,35 +1,10 @@
 // Lesen der Daten für das AIBOS Cockpit (Spec 01: Leiste, Fehlerfälle; Memo 14: F8–F10).
 // Reine Funktionen: Dateien kommen über einen Leser herein, damit Tests ohne $ auskommen.
 
-export type Yaml = string | number | boolean | null | Yaml[] | { [key: string]: Yaml }
+import type { ConfigFile, Data, Hub, Package, SettingsGroup, Yaml } from '../types'
 
 /** Liest eine Datei; `null` heißt: es gibt sie nicht. Wirft, wenn sie nicht lesbar ist. */
 export type ReadText = (path: string) => Promise<string | null>
-
-export type ConfigFile = {
-  /** Ordner, der die Datei `.aibos/config.yaml` bzw. `.aibos/lock.yaml` hat. */
-  dir: string
-  /** Inhalt, wenn lesbar. */
-  data?: { [key: string]: Yaml }
-  /** Hinweis, wenn nicht lesbar. */
-  error?: string
-}
-
-export type Hub = { name: string; url: string; origin: 'Vault' | 'Home' | 'default' }
-export type Package = { name: string; version: string; source: string; project: string }
-export type Setting = { key: string; value: string }
-export type SettingsGroup = { origin: string; settings: Setting[]; error?: string }
-
-export type Data = {
-  chain: ConfigFile[]
-  vaultRoot?: string
-  hubs: Hub[]
-  hubsError?: string
-  assistant?: string
-  packages: Package[]
-  packagesError?: string
-  settings: SettingsGroup[]
-}
 
 // ---------------------------------------------------------------------------
 // Kleiner YAML-Leser (F15): Schlüssel, eingerückte Abschnitte, Listen mit "- ",
