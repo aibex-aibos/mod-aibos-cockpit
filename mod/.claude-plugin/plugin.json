@@ -1,0 +1,8 @@
+{
+  "name": "aibos-cockpit",
+  "version": "0.1.0",
+  "description": "Seitenleiste AIBOS Cockpit mit Hubs, Bausteinen, Einstellungen und Workspaces, ohne Tokenkosten",
+  "author": { "name": "AIbex KG", "url": "https://www.aibex.at" },
+  "license": "Apache-2.0",
+  "types": "./types/index.d.ts"
+}

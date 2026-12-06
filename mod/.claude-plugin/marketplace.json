@@ -1,0 +1,6 @@
+{
+  "name": "mod-aibos-cockpit",
+  "description": "Mod aibos-cockpit aus dem AIBOS-Paket mod-aibos-cockpit",
+  "owner": { "name": "AIbex KG" },
+  "plugins": [{ "name": "aibos-cockpit", "source": "./" }]
+}
