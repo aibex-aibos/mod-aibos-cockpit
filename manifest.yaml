@@ -1,7 +1,7 @@
 name: mod-aibos-cockpit
 version: 0.1.0
 type: mod
-description: Seitenleiste AIBOS Cockpit für Claude Code mit Hubs, Bausteinen, Einstellungen und Workspaces, ohne Tokenkosten
+description: Seitenleiste AIBOS Cockpit für Claude Code mit Bausteinen, Einstellungen, Hubs, Monitor, Workspaces und Projekt, ohne Tokenkosten
 requires:
   aibos: ">=0.7.1,<0.8"
 license: Apache-2.0
