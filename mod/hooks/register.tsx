@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Blueprint, ClosedGroups, CockpitSection, OpenSections, Package, Tree, TreeEntry, Viewer } from '../types'
+import type { Blueprint, ClosedGroups, CockpitSection, Monitor, OpenSections, Package, Tokens, Tree, TreeEntry, Viewer } from '../types'
 import { readData, type ReadText } from './data'
 import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
 import { findWorkspaces, type Exists, type RunAibos } from './workspaces'
@@ -18,9 +18,9 @@ export const blueprint = atom({ plugin: 'aibos-cockpit', key: 'blueprint' } as c
 })
 
 // Beim Start sind alle Abschnitte aufgeklappt außer Workspaces (F7).
-const OPEN_AT_START: OpenSections = { hubs: true, bausteine: true, einstellungen: true, workspaces: false, projekt: true }
+const OPEN_AT_START: OpenSections = { hubs: true, bausteine: true, einstellungen: true, workspaces: false, projekt: true, monitor: true }
 export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as const, OPEN_AT_START, {
-  shape: 'sections-2',
+  shape: 'sections-4',
 })
 
 // Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
@@ -51,6 +51,30 @@ export const VIEW_PANE = 'aibos-cockpit-file'
 const NO_GROUPS: ClosedGroups = {}
 export const groups = atom({ plugin: 'aibos-cockpit', key: 'groups' } as const, NO_GROUPS, { shape: 'groups-1' })
 
+// Abschnitt Monitor: Tokens je Zug und Summe, Kosten und Kontext der Session (Memo 26).
+const NO_TOKENS: Tokens = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
+const NO_MONITOR: Monitor = { total: NO_TOKENS, turns: 0 }
+export const monitor = atom({ plugin: 'aibos-cockpit', key: 'monitor' } as const, NO_MONITOR, { shape: 'monitor-1' })
+
+function addTokens(a: Tokens, b: Tokens): Tokens {
+  return { input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output }
+}
+
+/** Alle Input-Tokens eines Zuges: ohne Cache, gelesen und geschrieben. */
+function inputOf(t: Tokens): number {
+  return t.input + t.cacheRead + t.cacheWrite
+}
+
+/** Ganze Zahl mit Punkt als Tausendertrenner: 12.345. */
+export function grouped(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
+
+/** Dollar mit zwei Stellen, unter einem Cent mit vier: $0.0042. */
+export function dollars(usd: number): string {
+  return `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`
+}
+
 /** Klappt eine Gruppe der Bausteine auf oder zu. */
 async function toggleGroup($: any, title: string): Promise<void> {
   await closeMenu($)
@@ -63,6 +87,7 @@ const ORDER: { id: CockpitSection; title: string; icon: string }[] = [
   { id: 'bausteine', title: 'Bausteine', icon: '🧩' },
   { id: 'einstellungen', title: 'Einstellungen', icon: '⚙️' },
   { id: 'hubs', title: 'Hubs', icon: '🌐' },
+  { id: 'monitor', title: 'Monitor', icon: '📊' },
   { id: 'workspaces', title: 'Workspaces', icon: '🏵️' },
   { id: 'projekt', title: 'Projekt', icon: '🗂️' },
 ]
@@ -464,6 +489,59 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[]
 }
 
 /** Die Zeilen eines Abschnitts, nur aus der Blaupause (Spec 01: Zeichnen ohne $.fs und $.process). */
+/** Tokens kurz: 0.7k, 12k, 963k, 1.2M. */
+export function short(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  const k = n / 1000
+  return k < 10 ? `${k.toFixed(1)}k` : `${Math.round(k)}k`
+}
+
+/**
+ * Abschnitt Monitor in Kurzform: je Zeile Input / Output / Kosten (Memo 26). Überfahren einer Zeile
+ * zeigt die Einzelheiten als schwebende Karte wie bei den Bausteinen. Nur Anzeige.
+ */
+function monitorRows(el: any, x: Monitor | undefined, view: { before: number; offset: number }): any[] {
+  const { Box, Text } = el
+  const rows: any[] = []
+  const line = (key: string, label: string, value: string, detail?: string) => {
+    const at = view.before + rows.length
+    rows.push(
+      <Box key={scopeOf('mon', key)} flexDirection="row" width="100%" paddingLeft={2}>
+        <Text>
+          <Text bold>{label}:</Text> {value}
+        </Text>
+        {detail ? tipCard(el, detail, at, view.offset) : ''}
+      </Box>,
+    )
+  }
+  if (!x || x.turns === 0) rows.push(<Box paddingLeft={2}><Text dimColor>noch kein Zug gezählt</Text></Box>)
+  const cost = (usd: number | undefined) => (usd === undefined ? '' : ` / ${dollars(usd)}`)
+  const estimate = x?.hasUnknownPrice ? 'Kosten geschätzt wie /cost, Preis eines Modells unbekannt' : 'Kosten geschätzt wie /cost; im Abo nicht verrechnet'
+  if (x?.last) {
+    const t = x.last
+    line(
+      'last',
+      'Zug',
+      `${short(inputOf(t))} / ${short(t.output)}${cost(x.lastCostUsd)}`,
+      `Input ${grouped(inputOf(t))} (Cache gelesen ${grouped(t.cacheRead)}, geschrieben ${grouped(t.cacheWrite)}) · Output ${grouped(t.output)} · ${estimate}`,
+    )
+  }
+  if (x && x.turns > 0) {
+    line(
+      'session',
+      'Session',
+      `${short(inputOf(x.total))} / ${short(x.total.output)}${cost(x.costUsd)}`,
+      `${x.turns} ${x.turns === 1 ? 'Zug' : 'Züge'} seit dem Laden der Mod · Input ${grouped(inputOf(x.total))} · Output ${grouped(x.total.output)} · Kosten der ganzen Session, ${estimate}`,
+    )
+  }
+  if (x?.contextWindow) {
+    const pct = x.contextPercent === undefined ? '' : ` (${x.contextPercent} %)`
+    const used = x.contextTokens === undefined ? '–' : short(x.contextTokens)
+    line('context', 'Kontext', `${used} / ${short(x.contextWindow)}${pct}`)
+  }
+  return rows
+}
+
 function sectionBody(
   $: any,
   el: any,
@@ -471,7 +549,7 @@ function sectionBody(
   b: Blueprint,
   t: Tree,
   closed: ClosedGroups,
-  view?: Omit<Lines, 'n' | 'site'>,
+  view?: Omit<Lines, 'n' | 'site'> & { monitor?: Monitor },
   ln: Lines = { n: 0, before: 0, offset: 0, rows: 40, columns: 60, site: '', ...view },
 ): any[] {
   const { Box, Text, Link, Button } = el
@@ -513,6 +591,7 @@ function sectionBody(
       </Box>,
     ]
   }
+  if (id === 'monitor') return monitorRows(el, view?.monitor, { before: view?.before ?? 0, offset: view?.offset ?? 0 })
   if (!d) return [<Text dimColor>noch nicht gesammelt</Text>]
   if (id === 'hubs') {
     const rows: any[] = d.hubs.map(hub => (
@@ -592,7 +671,7 @@ async function toggle($: any, id: CockpitSection): Promise<void> {
 function countOf(id: CockpitSection, b: Blueprint): number | undefined {
   const d = b.data
   if (id === 'workspaces') return b.isSearched ? b.workspaces.length : undefined
-  if (id === 'projekt') return undefined
+  if (id === 'projekt' || id === 'monitor') return undefined
   if (!d) return undefined
   if (id === 'hubs') return d.hubs.length
   if (id === 'bausteine') return groupPackages(d.packages, d.assistant).reduce((n, g) => n + g.items.length, 0)
@@ -609,8 +688,36 @@ export const register: Register = on => {
     return started
   })
 
+  // Kosten und Kontext kommen von der Engine nach jedem Zug; die Mod liest nur mit.
+  on('session.measure', async ($, e, next) => {
+    const done = await next(e)
+    await update($, monitor, x => ({
+      ...x,
+      // Was seit der letzten Messung dazukam, gilt als Kosten des letzten Zuges.
+      lastCostUsd:
+        e.cost?.usd !== undefined && x.costUsd !== undefined && e.cost.usd !== x.costUsd ? e.cost.usd - x.costUsd : x.lastCostUsd,
+      costUsd: e.cost?.usd,
+      hasUnknownPrice: e.cost?.hasUnknownPrice === true,
+      contextTokens: e.context.tokens,
+      contextWindow: e.context.window,
+      contextPercent: e.context.percent,
+    }))
+    return done
+  })
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
+    // Verbrauch des Zuges für Monitor; nur die Hauptschleife, nur gezählte Züge.
+    const usage = e.usage ?? done.usage
+    if (e.agentId === undefined && usage) {
+      const turn: Tokens = {
+        input: usage.input_tokens,
+        cacheRead: usage.cache_read_input_tokens,
+        cacheWrite: usage.cache_creation_input_tokens,
+        output: usage.output_tokens,
+      }
+      await update($, monitor, x => ({ ...x, last: turn, total: addTokens(x.total, turn), turns: x.turns + 1 }))
+    }
     // Nur am Ende eines Zuges der Hauptschleife, ohne Suche nach Workspaces.
     if (e.agentId === undefined) $.clock.after(0, () => void schedule($, false))
     return done
@@ -644,6 +751,7 @@ export const register: Register = on => {
     const open = await read($, sections)
     const t = await read($, tree)
     const closed = await read($, groups)
+    const usage = await read($, monitor)
     // Inhalte zuerst, damit die Zeilen über dem Baum gezählt sind (Lage des Menüs).
     const scroll = (e.props as any)?.scroll ?? {}
     let before = 1
@@ -651,7 +759,7 @@ export const register: Register = on => {
     for (const { id } of ORDER) {
       before += 2 // Abstand und Titelzeile
       if (!open[id]) continue
-      const view = { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60 }
+      const view = { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60, monitor: usage }
       const ln: Lines = { n: 0, site: '', ...view }
       const rows = sectionBody($, el, id, b, t, closed, view, ln)
       // Die Bäume zählen ihre Zeilen selbst; die anderen Abschnitte zeichnen eine Zeile je Eintrag.

@@ -52,6 +52,7 @@ function world(on: any, cwd = '/v') {
   on('session.cwd', () => ({ value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
+  on('session.measure', () => ({ changed: [] }))
   on('ui.status', () => ({ value: undefined }))
   on('prompt.fill', (_: any, e: any) => {
     calls.push(`fill ${e.text}`)
@@ -383,5 +384,25 @@ test('Projekt: ohne Ordner mit @/ ein Hinweis', async ($, on) => {
   expect(written.project).toBeUndefined()
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^kein Projekt/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('Monitor: letzter Zug, Summe der Session, Kosten und Kontext', async ($, on) => {
+  await started($, on)
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^noch kein Zug gezählt$/ })).toBeTruthy()
+  const usage = { input_tokens: 12, cache_read_input_tokens: 10000, cache_creation_input_tokens: 1200, output_tokens: 456, model: 'm' }
+  await $.turn.complete({ ...TURN, usage })
+  await $.turn.complete({ ...TURN, usage })
+  await $.turn.complete({ ...TURN, agentId: 'sub', usage })
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], cost: { usd: 1.234 } } as any)
+  await $.turn.complete({ ...TURN, usage })
+  await $.session.measure({ context: { tokens: 84000, window: 200000, percent: 42 }, rateLimits: [], cost: { usd: 1.734 } } as any)
+  const texts = (await ui.findAll({ type: 'Text' })).map((x: any) => String(x.text)).join(' | ')
+  expect(texts).toContain('Zug: 11k / 0.5k / $0.50')
+  expect(texts).toContain('Session: 34k / 1.4k / $1.73')
+  expect(texts).toContain('Kontext: 84k / 200k (42 %)')
+  expect(texts).toContain('Input 11.212 (Cache gelesen 10.000, geschrieben 1.200) · Output 456')
+  expect(texts).toContain('3 Züge seit dem Laden der Mod')
   await ui.unmount()
 })
