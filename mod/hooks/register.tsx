@@ -35,6 +35,9 @@ const ICON_PACKAGE = '🎁'
 const ICON_DRAWER = '🗄️'
 const ICON_FOLDER = '📁'
 const ICON_GIT = '⚜️'
+// Pfeile zum Klappen im Baum: mittlere Dreiecke, als Text (U+FE0E), damit macOS kein Emoji zeichnet.
+const TREE_CLOSED = '⏵\uFE0E '
+const TREE_OPEN = '⏷\uFE0E '
 // Ein Workspace trägt dasselbe Symbol wie der Abschnitt Workspaces.
 const ICON_WORKSPACE = '🏵️'
 
@@ -155,7 +158,7 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
   return (
     <Box key={scopeOf('row', path)} flexDirection="row" width="100%">
       <Button key={`dir:${path}`} plain onPress={() => toggleFolder($, path)}>
-        {isOpen ? '▾ ' : '▸ '}
+        {isOpen ? TREE_OPEN : TREE_CLOSED}
         {label}
       </Button>
       <Box
