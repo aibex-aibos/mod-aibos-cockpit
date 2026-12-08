@@ -261,9 +261,9 @@ function show(v: Yaml): string {
   return String(v)
 }
 
-/** Einstellungen (F9): je Datei die Schlüssel der obersten Ebene mit Wert. */
+/** Einstellungen (F9): je Datei die Schlüssel der obersten Ebene mit Wert; von außen nach innen (F67): `~`, Vault-Root, … Projekt. */
 export function settingsOf(chain: ConfigFile[], home: ConfigFile | undefined, homeLabel: string): SettingsGroup[] {
-  const files = [...chain.map(c => ({ c, origin: c.dir })), ...(home ? [{ c: home, origin: homeLabel }] : [])]
+  const files = [...(home ? [{ c: home, origin: homeLabel }] : []), ...[...chain].reverse().map(c => ({ c, origin: c.dir }))]
   return files.map(({ c, origin }) => ({
     origin,
     error: c.error,

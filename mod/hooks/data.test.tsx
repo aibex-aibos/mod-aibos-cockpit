@@ -95,7 +95,7 @@ test('Kette, Assistent, Pakete, Hubs und Einstellungen', async () => {
     { name: 'probe-hub', url: 'https://example.org/probe-hub', origin: 'Vault' },
     { name: 'home-hub', url: 'https://github.com/home-hub', origin: 'Home' },
   ])
-  expect(d.settings.map(g => g.origin)).toEqual(['/v/M', '/v', '~'])
+  expect(d.settings.map(g => g.origin)).toEqual(['~', '/v', '/v/M'])
   expect(d.settings[1]?.settings).toEqual([
     { key: 'aibos', value: '0.7.3' },
     { key: 'packages', value: '{2}' },
@@ -130,8 +130,9 @@ test('ungültiges YAML wird zum Hinweis je Abschnitt (F5)', async () => {
   }))
   expect(d.chain.map(c => c.dir)).toEqual(['/v/M', '/v'])
   expect(d.chain[0]?.error).toContain('/v/M/.aibos/config.yaml nicht lesbar')
-  expect(d.settings[0]?.error).toContain('nicht lesbar')
-  expect(d.settings[0]?.settings).toEqual([])
+  const projekt = d.settings.find(g => g.origin === '/v/M')
+  expect(projekt?.error).toContain('nicht lesbar')
+  expect(projekt?.settings).toEqual([])
   expect(d.assistant).toBe('anja')
   expect(d.packagesError).toContain('/v/.aibos/lock.yaml nicht lesbar')
   expect(d.packages.map(p => p.name)).toEqual(['mod-aibos-cockpit'])
@@ -143,7 +144,8 @@ test('nicht lesbare Datei wird zum Hinweis', async () => {
     return (FILES as Record<string, string>)[path] ?? null
   }
   const d = await readData('/v', '/h', read)
-  expect(d.settings.at(-1)?.error).toBe('/h/.aibos/config.yaml nicht lesbar')
+  expect(d.settings[0]?.origin).toBe('~')
+  expect(d.settings[0]?.error).toBe('/h/.aibos/config.yaml nicht lesbar')
   expect(d.hubs.map(h => h.origin)).toEqual(['Vault', 'Vault'])
 })
 
