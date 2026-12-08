@@ -53,6 +53,7 @@ function world(on: any, cwd = '/v') {
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
   on('session.measure', () => ({ changed: [] }))
+  on('command.register', () => ({ value: { command: 'cockpit' } }))
   on('ui.status', () => ({ value: undefined }))
   on('prompt.fill', (_: any, e: any) => {
     calls.push(`fill ${e.text}`)
@@ -405,4 +406,27 @@ test('Monitor: letzter Zug, Summe der Session, Kosten und Kontext', async ($, on
   expect(texts).toContain('Input 11.212 (Cache gelesen 10.000, geschrieben 1.200) · Output 456')
   expect(texts).toContain('3 Züge seit dem Laden der Mod')
   await ui.unmount()
+})
+
+test('/cockpit: öffnet das Pane, sammelt mit Suche, antwortet nur für den Menschen', async ($, on) => {
+  const { clock, calls, opened } = await started($, on)
+  calls.length = 0
+  opened.length = 0
+  const run = $.command.run({ command: 'cockpit', args: '', origin: { kind: 'user' }, presentation: {} } as any)
+  await clock.settle()
+  const r: any = await run
+  expect(opened).toContain('aibos-cockpit AIBOS Cockpit')
+  expect(calls).toContain('run /h/.aibos/bin/aibos --vaults')
+  expect(r.isTextDisplayOnly).toBe(true)
+  expect(r.text).toBe(
+    [
+      'AIBOS Cockpit',
+      'Bausteine (2): Assistent anja; skill-memo 6.1.0',
+      'Einstellungen (2 Dateien)',
+      'Hubs (1): aibex-aibos (default)',
+      'Monitor: noch kein Zug gezählt',
+      'Workspaces (1): v',
+      'Projekt: keines',
+    ].join('\n'),
+  )
 })

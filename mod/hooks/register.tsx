@@ -678,14 +678,58 @@ function countOf(id: CockpitSection, b: Blueprint): number | undefined {
   return d.settings.length
 }
 
+/**
+ * Antwort von `/cockpit`: die Blaupause in wenigen Zeilen, ohne Modell (Spec 01, *Befehl /cockpit*).
+ * Ein Hinweis eines Abschnitts steht in seiner Zeile (*Fehlerfälle*).
+ */
+export function summaryText(b: Blueprint, m: Monitor): string {
+  const d = b.data
+  const out = ['AIBOS Cockpit']
+  if (!d) {
+    out.push('noch nicht gesammelt')
+  } else {
+    const groups = groupPackages(d.packages, d.assistant)
+    const items = groups.flatMap(g => g.items)
+    const names = items.map(i => (i.detail ? `${i.detail.split(' · ')[0]} ${i.version}` : `Assistent ${i.name}`).trim())
+    const warn = (text?: string) => (text ? ` ⚠ ${text}` : '')
+    out.push(`Bausteine (${items.length}): ${names.join('; ') || 'keine'}${warn(d.packagesError)}`)
+    const settingsError = d.settings.find(g => g.error)?.error
+    out.push(`Einstellungen (${d.settings.length} ${d.settings.length === 1 ? 'Datei' : 'Dateien'})${warn(settingsError)}`)
+    out.push(`Hubs (${d.hubs.length}): ${d.hubs.map(h => `${h.name} (${h.origin})`).join(', ')}${warn(d.hubsError)}`)
+  }
+  const monitor: string[] = []
+  if (m.turns > 0) monitor.push(`Session ${short(inputOf(m.total))} / ${short(m.total.output)}${m.costUsd === undefined ? '' : ` / ${dollars(m.costUsd)}`}`)
+  if (m.contextWindow) {
+    const used = m.contextTokens === undefined ? '–' : short(m.contextTokens)
+    monitor.push(`Kontext ${used} / ${short(m.contextWindow)}${m.contextPercent === undefined ? '' : ` (${m.contextPercent} %)`}`)
+  }
+  out.push(`Monitor: ${monitor.join('; ') || 'noch kein Zug gezählt'}`)
+  const ws = b.isSearched ? `Workspaces (${b.workspaces.length}): ${b.workspaces.map(w => w.name).join(', ') || 'keine'}` : 'Workspaces: noch nicht gesucht'
+  out.push(`${ws}${b.workspacesError ? ` ⚠ ${b.workspacesError}` : ''}`)
+  out.push(`Projekt: ${b.project ? b.project.slice(b.project.lastIndexOf('/') + 1) : 'keines'}`)
+  return out.join('\n')
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // Der Befehl /cockpit (Spec 01): angemeldet nach dem Start, ohne auf etwas zu warten.
+    $.command.register({ name: 'cockpit', description: 'AIBOS Cockpit öffnen, neu sammeln und kurz zusammenfassen' }).catch(() => undefined)
     // Ob eine Oberfläche das Pane zeigt, entscheidet sie; ein Fehler hier hält den Start nicht auf.
     $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
     // Nach dem Start, nicht darin: der Chat wartet nicht auf das Sammeln.
     $.clock.after(0, () => void schedule($, true))
     return started
+  })
+
+  // /cockpit: Pane öffnen, wie ↻ sammeln, dann die Blaupause als Text. Der Text ist nur für den
+  // Menschen; er geht in keine Anfrage an das Modell (keine Tokens, Spec 01, Grenzen).
+  on('command.run', { command: 'cockpit' }, async $ => {
+    $.ui.open({ id: PANE, title: TITLE }).catch(() => undefined)
+    await closeMenu($)
+    await refresh($)
+    const text = summaryText(await read($, blueprint), await read($, monitor))
+    return { text, isTextDisplayOnly: true as const }
   })
 
   // Kosten und Kontext kommen von der Engine nach jedem Zug; die Mod liest nur mit.
