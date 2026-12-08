@@ -55,6 +55,9 @@ const ORDER: { id: CockpitSection; title: string; icon: string }[] = [
 // Graue Fläche der Titelzeilen, halbtransparent, damit sie im hellen und im dunklen Modus passt.
 const HEADER_BG = 'rgba(128, 128, 128, 0.15)'
 const HEADER_BG_HOVER = 'rgba(128, 128, 128, 0.25)'
+// Schwebendes Menü: deckend, damit die Zeilen darunter nicht durchscheinen.
+const MENU_BG = 'rgb(44, 44, 46)'
+const MENU_BORDER = 'rgba(128, 128, 128, 0.5)'
 
 const MISSING = / failed: ENOENT$/
 const AIBOS_TIMEOUT_MS = 30000
@@ -117,6 +120,12 @@ async function loadLevel($: any, path: string): Promise<void> {
   await update($, tree, t => ({ ...t, levels: { ...t.levels, [path]: level } }))
 }
 
+/** Schließt ein offenes Menü: jeder andere Klick im Cockpit tut das. */
+async function closeMenu($: any): Promise<void> {
+  const t = await read($, tree)
+  if (t.menu !== undefined) await update($, tree, x => ({ ...x, menu: undefined }))
+}
+
 /** Öffnet oder schließt das Menü eines Ordners. */
 function toggleMenu($: any, path: string): Promise<unknown> {
   return update($, tree, t => ({ ...t, menu: t.menu === path ? undefined : path }))
@@ -128,39 +137,87 @@ async function startSession($: any, path: string): Promise<void> {
   await $.prompt.fill({ text: `Starte eine Session in ${path}` })
 }
 
-/** Zeile eines Ordners: Klick klappt, beim Hovern erscheint ⋯ mit dem Menü darunter. */
-function folderRow($: any, el: any, path: string, label: any, t: Tree): any[] {
+/**
+ * Zählt die Zeilen des Baums beim Zeichnen; merkt sich die Zeile mit offenem Menü. `before` sind die
+ * Zeilen des Panes über dem Baum, `offset` und `rows` das sichtbare Fenster (geschätzt, in Zeilen).
+ */
+type Lines = { n: number; menuAt?: number; before: number; offset: number; rows: number; columns: number }
+
+/** Höhe der Menükarte: Rahmen, ein Eintrag, Rahmen. */
+const MENU_ROWS = 3
+
+/** Zeile eines Ordners: Klick klappt, beim Hovern erscheint ⋯ am rechten Rand. */
+function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines): any {
   const { Box, Button } = el
   const isOpen = !!t.open[path]
-  const scope = scopeOf('row', path)
-  const rows: any[] = [
-    <Box flexDirection="row" gap={1} hover={{ scope }}>
+  if (t.menu === path) ln.menuAt = ln.n
+  ln.n++
+  return (
+    <Box key={scopeOf('row', path)} flexDirection="row" width="100%">
       <Button key={`dir:${path}`} plain onPress={() => toggleFolder($, path)}>
         {isOpen ? '▾ ' : '▸ '}
         {label}
       </Button>
-      <Box {...(t.menu === path ? {} : { display: 'none', hover: { scope, display: 'flex' } })}>
+      <Box
+        position="absolute"
+        right={0}
+        top={0}
+        {...(t.menu === path ? {} : { display: 'none', hover: { display: 'flex' } })}
+      >
         <Button key={`menu:${path}`} plain dimColor onPress={() => toggleMenu($, path)}>
           ⋯
         </Button>
       </Box>
+    </Box>
+  )
+}
+
+/**
+ * Schwebendes Menü unter der Zeile mit ⋯. Es steht als letztes Kind im Baum, damit es über den
+ * Zeilen liegt: was später gezeichnet wird, liegt oben.
+ */
+function menuCard($: any, el: any, t: Tree, ln: Lines): any {
+  const { Box, Button } = el
+  const path = t.menu
+  if (path === undefined || ln.menuAt === undefined) return ''
+  // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter.
+  const onScreen = ln.before + ln.menuAt - ln.offset
+  const top = onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - MENU_ROWS) : ln.menuAt + 1
+  // Unsichtbare Fläche über dem ganzen Baum, unter der Karte: ein Klick daneben schließt das Menü.
+  // Geschützte Leerzeichen sind schmaler als eine Spalte: reichlich füllen, der Rest wird abgeschnitten.
+  const blank = '\u00a0'.repeat(Math.max(1, ln.columns) * 4)
+  const backdrop = (
+    <Box position="absolute" top={0} left={0} right={0} overflow="hidden" flexDirection="column">
+      {Array.from({ length: ln.n }, (_, i) => (
+        <Button key={`shut-${i}`} plain onPress={() => closeMenu($)}>
+          {blank}
+        </Button>
+      ))}
+    </Box>
+  )
+  return [
+    backdrop,
+    <Box
+      position="absolute"
+      right={0}
+      top={top}
+      flexDirection="column"
+      paddingX={1}
+      borderStyle="round"
+      borderColor={MENU_BORDER}
+      backgroundColor={MENU_BG}
+    >
+      <Button key={`start:${path}`} plain onPress={() => startSession($, path)}>
+        Session starten
+      </Button>
     </Box>,
   ]
-  if (t.menu === path) {
-    rows.push(
-      <Box flexDirection="column" paddingLeft={2} paddingX={1} borderStyle="round" borderDimColor>
-        <Button key={`start:${path}`} plain onPress={() => startSession($, path)}>
-          Session starten
-        </Button>
-      </Box>,
-    )
-  }
-  return rows
 }
 
 /** Zeigt eine Datei nur lesend im Pane der Ansicht, ohne Rückfrage. Wirft nie. */
 async function showFile($: any, path: string): Promise<void> {
   const name = path.slice(path.lastIndexOf('/') + 1)
+  await closeMenu($)
   await update($, viewer, () => ({ path, isCut: false, isReading: true }))
   $.ui.open({ id: VIEW_PANE, title: name }).catch(() => undefined)
   let next: Viewer
@@ -182,11 +239,11 @@ async function toggleFolder($: any, path: string): Promise<void> {
   await update($, tree, t => {
     if (!t.open[path]) {
       isOpening = true
-      return { ...t, open: { ...t.open, [path]: true } }
+      return { ...t, open: { ...t.open, [path]: true }, menu: undefined }
     }
     const open = { ...t.open }
     for (const p of closing(open, path)) delete open[p]
-    return { ...t, open }
+    return { ...t, open, menu: undefined }
   })
   if (isOpening) await loadLevel($, path)
 }
@@ -202,7 +259,10 @@ export function refresh($: any): Promise<void> {
   return schedule($, true)
 }
 
-/** Kurzer, fester Name für einen Hover-Bereich: `scope` hat höchstens 64 Zeichen, Pfade sind länger. */
+/**
+ * Kurzer, fester Schlüssel einer Zeile mit Hover: Pfade sind zu lang. Aufgedeckt wird eine Box mit
+ * `position: "absolute"` am rechten Rand; im Fluss deckt die Desktop-App nichts auf.
+ */
 function scopeOf(prefix: string, text: string): string {
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
@@ -259,15 +319,20 @@ function folderIcon(entry: TreeEntry): string {
 }
 
 /** Die Zeilen unter einem aufgeklappten Ordner, rekursiv, nur aus dem Zustand des Baums. */
-function levelRows($: any, el: any, path: string, t: Tree): any[] {
+function levelRows($: any, el: any, path: string, t: Tree, ln: Lines): any[] {
   const { Box, Text, Button } = el
   const level = t.levels[path]
-  if (!level) return [<Text dimColor>liest …</Text>]
+  if (!level) {
+    ln.n++
+    return [<Text dimColor>liest …</Text>]
+  }
   const rows: any[] = []
+  if (level.error || level.entries.length === 0) ln.n++
   if (level.error) rows.push(<Text dimColor>⚠ {level.error}</Text>)
   else if (level.entries.length === 0) rows.push(<Text dimColor>leer</Text>)
   for (const entry of level.entries) {
     if (!entry.isDir) {
+      ln.n++
       rows.push(
         <Box paddingLeft={2}>
           <Button key={`file:${entry.path}`} plain onPress={() => showFile($, entry.path)}>
@@ -284,11 +349,11 @@ function levelRows($: any, el: any, path: string, t: Tree): any[] {
         {entry.isGit ? ` ${ICON_GIT}` : ''}
       </Text>
     )
-    rows.push(...folderRow($, el, entry.path, label, t))
+    rows.push(folderRow($, el, entry.path, label, t, ln))
     if (isOpen) {
       rows.push(
         <Box flexDirection="column" paddingLeft={2}>
-          {levelRows($, el, entry.path, t)}
+          {levelRows($, el, entry.path, t, ln)}
         </Box>,
       )
     }
@@ -297,9 +362,10 @@ function levelRows($: any, el: any, path: string, t: Tree): any[] {
 }
 
 /** Die Zeilen des Abschnitts Workspaces: je Workspace ein Baum ab seiner Vault-Root. */
-function workspaceRows($: any, el: any, b: Blueprint, t: Tree): any[] {
-  const { Box, Text, Button } = el
+function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[] {
+  const { Box, Text } = el
   const rows: any[] = []
+  if (b.workspacesError || !b.isSearched || b.workspaces.length === 0) ln.n++
   if (b.workspacesError) rows.push(<Text dimColor>⚠ {b.workspacesError}</Text>)
   else if (!b.isSearched) rows.push(<Text dimColor>noch nicht gesucht</Text>)
   else if (b.workspaces.length === 0) rows.push(<Text dimColor>keine Workspaces gefunden</Text>)
@@ -310,11 +376,11 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree): any[] {
         {ICON_WORKSPACE} {w.name} <Text dimColor>{w.root}</Text>
       </Text>
     )
-    rows.push(...folderRow($, el, w.root, label, t))
+    rows.push(folderRow($, el, w.root, label, t, ln))
     if (isOpen) {
       rows.push(
         <Box flexDirection="column" paddingLeft={2}>
-          {levelRows($, el, w.root, t)}
+          {levelRows($, el, w.root, t, ln)}
         </Box>,
       )
     }
@@ -323,15 +389,17 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree): any[] {
 }
 
 /** Die Zeilen eines Abschnitts, nur aus der Blaupause (Spec 01: Zeichnen ohne $.fs und $.process). */
-function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree): any[] {
+function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree, view?: Omit<Lines, 'n'>): any[] {
   const { Box, Text, Link } = el
   const hint = (text: string) => <Text dimColor>⚠ {text}</Text>
   const d = b.data
   // Namen im Baum brechen nicht um; die Zeilen behalten ihre Breite und scrollen seitlich.
   if (id === 'workspaces') {
+    const ln: Lines = { n: 0, before: 0, offset: 0, rows: 40, columns: 60, ...view }
     return [
       <Box flexDirection="column" overflowX="scroll">
-        {workspaceRows($, el, b, t)}
+        {workspaceRows($, el, b, t, ln)}
+        {menuCard($, el, t, ln)}
       </Box>,
     ]
   }
@@ -353,14 +421,14 @@ function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree)
       for (const item of group.items) {
         const scope = scopeOf('pkg', item.key)
         rows.push(
-          <Box flexDirection="column" paddingLeft={2} hover={{ scope }}>
+          <Box key={scope} flexDirection="row" width="100%" paddingLeft={2}>
             <Text>
               {item.name}
               {item.version ? ` ${item.version}` : ''}
               {item.isActive ? <Text dimColor> · aktiv</Text> : ''}
             </Text>
             {item.detail && (
-              <Box display="none" hover={{ scope, display: 'flex' }}>
+              <Box position="absolute" right={0} top={0} display="none" hover={{ display: 'flex' }}>
                 <Text dimColor>{item.detail}</Text>
               </Box>
             )}
@@ -391,8 +459,9 @@ function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree)
 }
 
 /** Klappt einen Abschnitt auf oder zu. */
-function toggle($: any, id: CockpitSection): Promise<unknown> {
-  return update($, sections, o => ({ ...o, [id]: !o[id] }))
+async function toggle($: any, id: CockpitSection): Promise<void> {
+  await closeMenu($)
+  await update($, sections, o => ({ ...o, [id]: !o[id] }))
 }
 
 /** Zahl der Einträge eines Abschnitts (wie in der Zusammenfassung von `/cockpit`). */
@@ -449,10 +518,25 @@ export const register: Register = on => {
     const b = await read($, blueprint)
     const open = await read($, sections)
     const t = await read($, tree)
+    // Inhalte zuerst, damit die Zeilen über dem Baum gezählt sind (Lage des Menüs).
+    const scroll = (e.props as any)?.scroll ?? {}
+    let before = 1
+    const bodies = new Map<CockpitSection, any[]>()
+    for (const { id } of ORDER) {
+      before += 2 // Abstand und Titelzeile
+      if (!open[id]) continue
+      if (id === 'workspaces') {
+        bodies.set(id, sectionBody($, el, id, b, t, { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60 }))
+      } else {
+        const rows = sectionBody($, el, id, b, t)
+        before += rows.length
+        bodies.set(id, rows)
+      }
+    }
     return (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" gap={1}>
-          <Button key="refresh" onPress={() => refresh($)}>↻</Button>
+          <Button key="refresh" onPress={() => closeMenu($).then(() => refresh($))}>↻</Button>
           <Text dimColor>{b.isCollecting ? 'sammelt …' : b.collectedAt ? 'aktuell' : 'noch nicht gesammelt'}</Text>
         </Box>
         {ORDER.map(({ id, title, icon }) => {
@@ -480,7 +564,7 @@ export const register: Register = on => {
               </Box>
               {open[id] && (
                 <Box flexDirection="column" paddingLeft={2}>
-                  {sectionBody($, el, id, b, t)}
+                  {bodies.get(id)}
                 </Box>
               )}
             </Box>
