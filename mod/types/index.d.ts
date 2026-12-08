@@ -1,6 +1,6 @@
 // Typvertrag der Mod aibos-cockpit: die Blaupause in $.state (Spec 01, Sammeln und Blaupause).
 
-export type CockpitSection = 'hubs' | 'bausteine' | 'einstellungen' | 'workspaces'
+export type CockpitSection = 'hubs' | 'bausteine' | 'einstellungen' | 'workspaces' | 'projekt'
 
 export type Yaml = string | number | boolean | null | Yaml[] | { [key: string]: Yaml }
 
@@ -37,6 +37,8 @@ export type Blueprint = {
   /** Ergebnis der letzten Suche nach Workspaces. */
   workspaces: Workspace[]
   workspacesError?: string
+  /** Projekt der Session: vom Arbeitsverzeichnis aufwärts der erste Ordner mit `@/`. */
+  project?: string
   /** Ob schon einmal gesucht wurde. */
   isSearched: boolean
   /** Läuft gerade ein Sammeln. */
@@ -78,11 +80,14 @@ export type Viewer = {
   isReading: boolean
 }
 
+/** Zugeklappte Gruppen der Bausteine (Assistenten, Skills, …), je Titel; ohne Eintrag aufgeklappt. */
+export type ClosedGroups = { [title: string]: boolean }
+
 /** Welche Abschnitte aufgeklappt sind. */
 export type OpenSections = { [S in CockpitSection]: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections>; tree: Shaped<Tree>; viewer: Shaped<Viewer> }
+    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections>; tree: Shaped<Tree>; viewer: Shaped<Viewer>; groups: Shaped<ClosedGroups> }
   }
 }

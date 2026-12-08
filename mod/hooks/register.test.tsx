@@ -40,7 +40,7 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir' }[]> = {
 
 const VAULTS = '=> 1 vault\n   aibos 0.7.3  /v  (session)\n'
 
-function world(on: any) {
+function world(on: any, cwd = '/v') {
   const clock = mock.clock(on)
   mock.env(on, { HOME: '/h' })
   const calls: string[] = []
@@ -49,7 +49,7 @@ function world(on: any) {
     if (e.key === 'blueprint') written = e.value.value
     return next(e)
   })
-  on('session.cwd', () => ({ value: '/v' }))
+  on('session.cwd', () => ({ value: cwd }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.status', () => ({ value: undefined }))
@@ -152,20 +152,20 @@ async function started($: any, on: any) {
   return w
 }
 
-test('Leiste: Abschnitte in der Reihenfolge F7, Workspaces zugeklappt', async ($, on) => {
+test('Leiste: Abschnitte Bausteine, Einstellungen, Hubs, Workspaces (Memo 25), Workspaces zugeklappt', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   const titles: string[] = []
   const chevrons: string[] = []
-  for (const id of ['hubs', 'bausteine', 'einstellungen', 'workspaces']) {
+  for (const id of ['bausteine', 'einstellungen', 'hubs', 'workspaces']) {
     titles.push(String((await ui.find({ key: `toggle-${id}` }))?.text ?? ''))
     chevrons.push(String((await ui.find({ key: `chevron-${id}` }))?.text ?? ''))
   }
-  expect(titles).toEqual(['🌐 Hubs (1)', '🧩 Bausteine (2)', '⚙️ Einstellungen (2)', '🏵️ Workspaces (1)'])
-  expect(chevrons).toEqual(['▾', '▾', '▾', '▸'])
-  expect(await ui.find({ type: 'Text', text: /^Skills$/ })).toBeTruthy()
+  expect(titles).toEqual(['🧩 Bausteine (2)', '⚙️ Einstellungen (2)', '🌐 Hubs (1)', '🏵️ Workspaces (1)'])
+  expect(chevrons).toEqual(['⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏵\uFE0E'])
+  expect(String((await ui.find({ key: 'group-Skills' }))?.text)).toBe('⏷\uFE0E 🛠️ Skills (1)')
   expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^Assistenten$/ })).toBeTruthy()
+  expect(String((await ui.find({ key: 'group-Assistenten' }))?.text)).toBe('⏷\uFE0E 👤 Assistenten (1)')
   expect(await ui.find({ type: 'Text', text: /^anja · aktiv$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^v \/v$/ })).toBeFalsy()
   await ui.unmount()
@@ -176,10 +176,10 @@ test('Leiste: Klappen zeigt die Workspaces, Zeichnen ruft weder $.fs noch $.proc
   calls.length = 0
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   await ui.press({ key: 'chevron-workspaces' })
-  expect(String((await ui.find({ key: 'chevron-workspaces' }))?.text)).toBe('▾')
+  expect(String((await ui.find({ key: 'chevron-workspaces' }))?.text)).toBe('⏷\uFE0E')
   expect(await ui.find({ type: 'Text', text: /\/v/ })).toBeTruthy()
   await ui.press({ key: 'toggle-hubs' })
-  expect(String((await ui.find({ key: 'chevron-hubs' }))?.text)).toBe('▸')
+  expect(String((await ui.find({ key: 'chevron-hubs' }))?.text)).toBe('⏵\uFE0E')
   expect(calls).toEqual([])
   await ui.unmount()
 })
@@ -348,5 +348,40 @@ test('Menü: Klick daneben (Fläche über dem Baum) schließt es', async ($, on)
   await ui.press({ key: 'shut-3' })
   expect(await ui.find({ key: 'start:/v/lose' })).toBeFalsy()
   expect(await ui.find({ key: 'shut-0' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Bausteine: Gruppen klappen einzeln', async ($, on) => {
+  await started($, on)
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'group-Skills' })
+  expect(String((await ui.find({ key: 'group-Skills' }))?.text)).toBe('⏵︎ 🛠️ Skills (1)')
+  expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: /^anja · aktiv$/ })).toBeTruthy()
+  await ui.press({ key: 'group-Skills' })
+  expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('Projekt: das Projekt der Session als Baum, beim ersten Fund aufgeklappt, eigene Schlüssel', async ($, on) => {
+  const { clock, opened } = world(on, '/v/P-Projekt')
+  await $.session.start({ cwd: '/v/P-Projekt', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  expect(written.project).toBe('/v/P-Projekt')
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  expect(String((await ui.find({ key: 'toggle-projekt' }))?.text)).toBe('🗂️ Projekt')
+  expect(String((await ui.find({ key: 'dir:p:/v/P-Projekt' }))?.text)).toContain('⏷')
+  await ui.press({ key: 'file:p:/v/P-Projekt/notiz.md' })
+  expect(opened).toContain('aibos-cockpit-file notiz.md')
+  await ui.press({ key: 'dir:p:/v/P-Projekt' })
+  expect(await ui.find({ key: 'file:p:/v/P-Projekt/notiz.md' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Projekt: ohne Ordner mit @/ ein Hinweis', async ($, on) => {
+  await started($, on)
+  expect(written.project).toBeUndefined()
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^kein Projekt/ })).toBeTruthy()
   await ui.unmount()
 })

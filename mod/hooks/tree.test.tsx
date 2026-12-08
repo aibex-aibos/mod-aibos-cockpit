@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { closing, readLevel, viewText, type KindOf, type ListDir } from './tree'
+import { closing, projectOf, readLevel, viewText, type KindOf, type ListDir } from './tree'
 
 // Baum (Spec 01, Baum): Filter, Reihenfolge, Projekt, Schublade, Git-Repo, Fehler.
 
@@ -56,4 +56,11 @@ test('Ansicht: Markdown wie es ist, anderes im Codeblock mit längerem Zaun, Hin
   expect(viewText('/a/x.md', '# T', false)).toBe('# T')
   expect(viewText('/a/x.ts', 'a ``` b', false)).toBe('````\na ``` b\n````')
   expect(viewText('/a/x.md', '# T', true)).toBe('# T\n\n*… gekürzt: nur der Anfang der Datei*')
+})
+
+test('projectOf: erster Ordner mit @/ aufwärts, sonst nichts', async () => {
+  const kindOf: KindOf = async p => (p === '/v/P/@' ? 'dir' : p === '/v/Q/@' ? 'file' : null)
+  expect(await projectOf('/v/P/sub/tief', kindOf)).toBe('/v/P')
+  expect(await projectOf('/v/P/', kindOf)).toBe('/v/P')
+  expect(await projectOf('/v/Q/x', kindOf)).toBeUndefined()
 })

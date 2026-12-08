@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Blueprint, CockpitSection, OpenSections, Package, Tree, TreeEntry, Viewer } from '../types'
+import type { Blueprint, ClosedGroups, CockpitSection, OpenSections, Package, Tree, TreeEntry, Viewer } from '../types'
 import { readData, type ReadText } from './data'
-import { closing, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
+import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
 import { findWorkspaces, type Exists, type RunAibos } from './workspaces'
 
 // AIBOS Cockpit (mod-aibos-cockpit 0.1.0), Spezifikation: MMC-Cockpit, @Spec/01.
@@ -18,9 +18,9 @@ export const blueprint = atom({ plugin: 'aibos-cockpit', key: 'blueprint' } as c
 })
 
 // Beim Start sind alle Abschnitte aufgeklappt außer Workspaces (F7).
-const OPEN_AT_START: OpenSections = { hubs: true, bausteine: true, einstellungen: true, workspaces: false }
+const OPEN_AT_START: OpenSections = { hubs: true, bausteine: true, einstellungen: true, workspaces: false, projekt: true }
 export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as const, OPEN_AT_START, {
-  shape: 'sections-1',
+  shape: 'sections-2',
 })
 
 // Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
@@ -40,19 +40,31 @@ const TREE_CLOSED = '⏵\uFE0E '
 const TREE_OPEN = '⏷\uFE0E '
 // Ein Workspace trägt dasselbe Symbol wie der Abschnitt Workspaces.
 const ICON_WORKSPACE = '🏵️'
+const ICON_HOME = '🏠'
 
 // Ansicht einer Datei aus dem Baum, nur lesend, in einem eigenen Pane.
 const NO_VIEW: Viewer = { isCut: false, isReading: false }
 export const viewer = atom({ plugin: 'aibos-cockpit', key: 'viewer' } as const, NO_VIEW, { shape: 'viewer-1' })
 export const VIEW_PANE = 'aibos-cockpit-file'
 
+// Gruppen der Bausteine: zugeklappte merkt sich die Session; neue Gruppen sind aufgeklappt.
+const NO_GROUPS: ClosedGroups = {}
+export const groups = atom({ plugin: 'aibos-cockpit', key: 'groups' } as const, NO_GROUPS, { shape: 'groups-1' })
+
+/** Klappt eine Gruppe der Bausteine auf oder zu. */
+async function toggleGroup($: any, title: string): Promise<void> {
+  await closeMenu($)
+  await update($, groups, g => ({ ...g, [title]: !g[title] }))
+}
+
 export const PANE = 'aibos-cockpit'
 const TITLE = 'AIBOS Cockpit'
 const ORDER: { id: CockpitSection; title: string; icon: string }[] = [
-  { id: 'hubs', title: 'Hubs', icon: '🌐' },
   { id: 'bausteine', title: 'Bausteine', icon: '🧩' },
   { id: 'einstellungen', title: 'Einstellungen', icon: '⚙️' },
+  { id: 'hubs', title: 'Hubs', icon: '🌐' },
   { id: 'workspaces', title: 'Workspaces', icon: '🏵️' },
+  { id: 'projekt', title: 'Projekt', icon: '🗂️' },
 ]
 
 // Graue Fläche der Titelzeilen, halbtransparent, damit sie im hellen und im dunklen Modus passt.
@@ -84,6 +96,13 @@ async function collect($: any, search: boolean): Promise<void> {
       }
     }
     next.data = await readData(cwd, home, readText)
+    next.project = await projectOf(cwd, async p => {
+      try {
+        return (await $.fs.stat(p)).kind
+      } catch {
+        return null
+      }
+    })
     if (search) {
       const run: RunAibos = args =>
         $.process.run([`${home}/.aibos/bin/aibos`, ...args], { timeoutMs: AIBOS_TIMEOUT_MS })
@@ -103,6 +122,10 @@ async function collect($: any, search: boolean): Promise<void> {
     next = {}
     await $.ui.status(`AIBOS Cockpit: Sammeln gescheitert (${err instanceof Error ? err.message : String(err)})`)
   }
+  // Das Projekt der Session ist beim ersten Fund aufgeklappt; danach gilt, was der User klappt.
+  const before = await read($, blueprint)
+  const project = next.project
+  if (project && before.project !== project) await update($, tree, t => ({ ...t, open: { ...t.open, [project]: true } }))
   // Die aufgeklappten Ebenen des Baums neu lesen (Spec 01, Sammeln und Blaupause).
   const t = await read($, tree)
   await Promise.all(Object.keys(t.open).map(path => loadLevel($, path)))
@@ -144,20 +167,29 @@ async function startSession($: any, path: string): Promise<void> {
  * Zählt die Zeilen des Baums beim Zeichnen; merkt sich die Zeile mit offenem Menü. `before` sind die
  * Zeilen des Panes über dem Baum, `offset` und `rows` das sichtbare Fenster (geschätzt, in Zeilen).
  */
-type Lines = { n: number; menuAt?: number; before: number; offset: number; rows: number; columns: number }
+type Lines = { n: number; menuAt?: number; before: number; offset: number; rows: number; columns: number; site: string }
+
+/** Schlüssel eines Ordners im Baum eines Abschnitts: derselbe Ordner kann in Workspaces und Projekt stehen. */
+function siteKey(site: string, path: string): string {
+  return site ? `${site}:${path}` : path
+}
 
 /** Höhe der Menükarte: Rahmen, ein Eintrag, Rahmen. */
 const MENU_ROWS = 3
+const TIP_ROWS = 3
+// Einträge einer Gruppe stehen unter dem Namen der Gruppe, nach Pfeil und Symbol.
+const ITEM_INDENT = 5
 
 /** Zeile eines Ordners: Klick klappt, beim Hovern erscheint ⋯ am rechten Rand. */
 function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines): any {
   const { Box, Button } = el
   const isOpen = !!t.open[path]
-  if (t.menu === path) ln.menuAt = ln.n
+  const id = siteKey(ln.site, path)
+  if (t.menu === id) ln.menuAt = ln.n
   ln.n++
   return (
-    <Box key={scopeOf('row', path)} flexDirection="row" width="100%">
-      <Button key={`dir:${path}`} plain onPress={() => toggleFolder($, path)}>
+    <Box key={scopeOf('row', id)} flexDirection="row" width="100%">
+      <Button key={`dir:${id}`} plain onPress={() => toggleFolder($, path)}>
         {isOpen ? TREE_OPEN : TREE_CLOSED}
         {label}
       </Button>
@@ -165,9 +197,9 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
         position="absolute"
         right={0}
         top={0}
-        {...(t.menu === path ? {} : { display: 'none', hover: { display: 'flex' } })}
+        {...(t.menu === id ? {} : { display: 'none', hover: { display: 'flex' } })}
       >
-        <Button key={`menu:${path}`} plain dimColor onPress={() => toggleMenu($, path)}>
+        <Button key={`menu:${id}`} plain dimColor onPress={() => toggleMenu($, id)}>
           ⋯
         </Button>
       </Box>
@@ -181,8 +213,8 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
  */
 function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   const { Box, Button } = el
-  const path = t.menu
-  if (path === undefined || ln.menuAt === undefined) return ''
+  if (t.menu === undefined || ln.menuAt === undefined) return ''
+  const path = ln.site ? t.menu.slice(ln.site.length + 1) : t.menu
   // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter.
   const onScreen = ln.before + ln.menuAt - ln.offset
   const top = onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - MENU_ROWS) : ln.menuAt + 1
@@ -192,7 +224,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   const backdrop = (
     <Box position="absolute" top={0} left={0} right={0} overflow="hidden" flexDirection="column">
       {Array.from({ length: ln.n }, (_, i) => (
-        <Button key={`shut-${i}`} plain onPress={() => closeMenu($)}>
+        <Button key={`shut-${ln.site ? `${ln.site}-` : ''}${i}`} plain onPress={() => closeMenu($)}>
           {blank}
         </Button>
       ))}
@@ -210,7 +242,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
       borderColor={MENU_BORDER}
       backgroundColor={MENU_BG}
     >
-      <Button key={`start:${path}`} plain onPress={() => startSession($, path)}>
+      <Button key={`start:${siteKey(ln.site, path)}`} plain onPress={() => startSession($, path)}>
         Session starten
       </Button>
     </Box>,
@@ -279,17 +311,30 @@ function shortPath(path: string, vaultRoot: string | undefined): string {
   return path.startsWith(above) ? path.slice(above.length) : path
 }
 
+/** Symbol einer Datei unter Einstellungen: Vault-Root wie ein Workspace, Home, sonst ein Projekt. */
+function settingsIcon(origin: string, vaultRoot: string | undefined): string {
+  if (origin === vaultRoot) return ICON_WORKSPACE
+  if (origin === '~' || origin.startsWith('~/')) return ICON_HOME
+  return ICON_PROJECT
+}
+
 // Arten von Bausteinen nach dem Präfix des Paketnamens (Spec 06 von AIBOS, Namensschema).
-const KINDS: { prefix: string; title: string }[] = [
-  { prefix: 'assistant-', title: 'Assistenten' },
-  { prefix: 'skill-', title: 'Skills' },
-  { prefix: 'worker-', title: 'Worker' },
-  { prefix: 'knowledge-', title: 'Wissen' },
-  { prefix: 'app-', title: 'Apps' },
-  { prefix: 'mod-', title: 'Mods' },
-  { prefix: 'distribution-', title: 'Distributionen' },
-  { prefix: 'tutorial-', title: 'Tutorials' },
+const KINDS: { prefix: string; title: string; icon: string }[] = [
+  { prefix: 'assistant-', title: 'Assistenten', icon: '👤' },
+  { prefix: 'skill-', title: 'Skills', icon: '🛠️' },
+  { prefix: 'worker-', title: 'Worker', icon: '🐴' },
+  { prefix: 'knowledge-', title: 'Wissen', icon: '📚' },
+  { prefix: 'app-', title: 'Apps', icon: '📱' },
+  { prefix: 'mod-', title: 'Mods', icon: '🔌' },
+  { prefix: 'distribution-', title: 'Distributionen', icon: '📦' },
+  { prefix: 'tutorial-', title: 'Tutorials', icon: '🎓' },
 ]
+const ICON_OTHER = '📎'
+
+/** Symbol einer Gruppe unter Bausteine. */
+function groupIcon(title: string): string {
+  return KINDS.find(k => k.title === title)?.icon ?? ICON_OTHER
+}
 
 type Item = { key: string; name: string; version: string; detail: string; isActive: boolean }
 
@@ -311,6 +356,33 @@ function groupPackages(packages: Package[], assistant: string | undefined): { ti
   }
   const order = [...KINDS.map(k => k.title), 'Sonstige']
   return order.filter(t => groups.has(t)).map(title => ({ title, items: groups.get(title) ?? [] }))
+}
+
+/**
+ * Schwebende Karte mit dem Detail eines Bausteins, als Kind seiner Zeile: sichtbar nur beim Drüberfahren.
+ * Über der Zeile, wie das Kontextmenü in der unteren Fensterhälfte; die Zeilen darüber sind früher
+ * gezeichnet, die Karte liegt also über ihnen. Nur wenn darüber im Fenster kein Platz ist, darunter.
+ */
+function tipCard(el: any, detail: string, line: number, offset: number): any {
+  const { Box, Text } = el
+  const top = line - offset >= TIP_ROWS ? -TIP_ROWS : 1
+  return (
+    <Box
+      position="absolute"
+      left={0}
+      right={0}
+      top={top}
+      display="none"
+      hover={{ display: 'flex' }}
+      paddingX={1}
+      overflow="hidden"
+      borderStyle="round"
+      borderColor={MENU_BORDER}
+      backgroundColor={MENU_BG}
+    >
+      <Text dimColor wrap="truncate-end">{detail}</Text>
+    </Box>
+  )
 }
 
 /** Symbol eines Ordners im Baum. */
@@ -338,7 +410,7 @@ function levelRows($: any, el: any, path: string, t: Tree, ln: Lines): any[] {
       ln.n++
       rows.push(
         <Box paddingLeft={2}>
-          <Button key={`file:${entry.path}`} plain onPress={() => showFile($, entry.path)}>
+          <Button key={`file:${siteKey(ln.site, entry.path)}`} plain onPress={() => showFile($, entry.path)}>
             <Text>{entry.name}</Text>
           </Button>
         </Box>,
@@ -392,13 +464,48 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[]
 }
 
 /** Die Zeilen eines Abschnitts, nur aus der Blaupause (Spec 01: Zeichnen ohne $.fs und $.process). */
-function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree, view?: Omit<Lines, 'n'>): any[] {
-  const { Box, Text, Link } = el
+function sectionBody(
+  $: any,
+  el: any,
+  id: CockpitSection,
+  b: Blueprint,
+  t: Tree,
+  closed: ClosedGroups,
+  view?: Omit<Lines, 'n' | 'site'>,
+  ln: Lines = { n: 0, before: 0, offset: 0, rows: 40, columns: 60, site: '', ...view },
+): any[] {
+  const { Box, Text, Link, Button } = el
   const hint = (text: string) => <Text dimColor>⚠ {text}</Text>
   const d = b.data
   // Namen im Baum brechen nicht um; die Zeilen behalten ihre Breite und scrollen seitlich.
+  if (id === 'projekt') {
+    ln.site = 'p'
+    if (!b.project) {
+      ln.n++
+      return [<Text dimColor>{b.data ? 'kein Projekt (kein Ordner mit @/ über dem Arbeitsverzeichnis)' : 'noch nicht gesammelt'}</Text>]
+    }
+    const project = b.project
+    const label = (
+      <Text>
+        {ICON_PROJECT} {project.slice(project.lastIndexOf('/') + 1)} <Text dimColor>{project}</Text>
+      </Text>
+    )
+    const rows: any[] = [folderRow($, el, project, label, t, ln)]
+    if (t.open[project]) {
+      rows.push(
+        <Box flexDirection="column" paddingLeft={2}>
+          {levelRows($, el, project, t, ln)}
+        </Box>,
+      )
+    }
+    return [
+      <Box flexDirection="column" overflowX="scroll">
+        {rows}
+        {menuCard($, el, t, ln)}
+      </Box>,
+    ]
+  }
   if (id === 'workspaces') {
-    const ln: Lines = { n: 0, before: 0, offset: 0, rows: 40, columns: 60, ...view }
     return [
       <Box flexDirection="column" overflowX="scroll">
         {workspaceRows($, el, b, t, ln)}
@@ -420,21 +527,25 @@ function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree,
   if (id === 'bausteine') {
     const rows: any[] = []
     for (const group of groupPackages(d.packages, d.assistant)) {
-      rows.push(<Text bold>{group.title}</Text>)
+      const isOpen = !closed[group.title]
+      rows.push(
+        <Button key={`group-${group.title}`} plain onPress={() => toggleGroup($, group.title)}>
+          {isOpen ? TREE_OPEN : TREE_CLOSED}
+          {groupIcon(group.title)} <Text bold>{group.title}</Text>
+          <Text dimColor> ({group.items.length})</Text>
+        </Button>,
+      )
+      if (!isOpen) continue
       for (const item of group.items) {
         const scope = scopeOf('pkg', item.key)
         rows.push(
-          <Box key={scope} flexDirection="row" width="100%" paddingLeft={2}>
+          <Box key={scope} flexDirection="row" width="100%" paddingLeft={ITEM_INDENT}>
             <Text>
               {item.name}
               {item.version ? ` ${item.version}` : ''}
               {item.isActive ? <Text dimColor> · aktiv</Text> : ''}
             </Text>
-            {item.detail && (
-              <Box position="absolute" right={0} top={0} display="none" hover={{ display: 'flex' }}>
-                <Text dimColor>{item.detail}</Text>
-              </Box>
-            )}
+            {item.detail ? tipCard(el, item.detail, (view?.before ?? 0) + rows.length, view?.offset ?? 0) : ''}
           </Box>,
         )
       }
@@ -445,11 +556,21 @@ function sectionBody($: any, el: any, id: CockpitSection, b: Blueprint, t: Tree,
   }
   const rows: any[] = []
   for (const g of d.settings) {
-    rows.push(<Text bold>{shortPath(g.origin, d.vaultRoot)}</Text>)
-    if (g.error) rows.push(<Box paddingLeft={2}>{hint(g.error)}</Box>)
+    // Klappbar wie die Gruppen der Bausteine; der Schlüssel trennt sie von deren Titeln.
+    const group = `settings:${g.origin}`
+    const isOpen = !closed[group]
+    rows.push(
+      <Button key={`group-${group}`} plain onPress={() => toggleGroup($, group)}>
+        {isOpen ? TREE_OPEN : TREE_CLOSED}
+        {settingsIcon(g.origin, d.vaultRoot)} <Text bold>{shortPath(g.origin, d.vaultRoot)}</Text>
+        <Text dimColor> ({g.settings.length})</Text>
+      </Button>,
+    )
+    if (!isOpen) continue
+    if (g.error) rows.push(<Box paddingLeft={ITEM_INDENT}>{hint(g.error)}</Box>)
     for (const st of g.settings) {
       rows.push(
-        <Box paddingLeft={2}>
+        <Box paddingLeft={ITEM_INDENT}>
           <Text>
             {st.key}: <Text dimColor>{st.value}</Text>
           </Text>
@@ -471,6 +592,7 @@ async function toggle($: any, id: CockpitSection): Promise<void> {
 function countOf(id: CockpitSection, b: Blueprint): number | undefined {
   const d = b.data
   if (id === 'workspaces') return b.isSearched ? b.workspaces.length : undefined
+  if (id === 'projekt') return undefined
   if (!d) return undefined
   if (id === 'hubs') return d.hubs.length
   if (id === 'bausteine') return groupPackages(d.packages, d.assistant).reduce((n, g) => n + g.items.length, 0)
@@ -521,6 +643,7 @@ export const register: Register = on => {
     const b = await read($, blueprint)
     const open = await read($, sections)
     const t = await read($, tree)
+    const closed = await read($, groups)
     // Inhalte zuerst, damit die Zeilen über dem Baum gezählt sind (Lage des Menüs).
     const scroll = (e.props as any)?.scroll ?? {}
     let before = 1
@@ -528,13 +651,12 @@ export const register: Register = on => {
     for (const { id } of ORDER) {
       before += 2 // Abstand und Titelzeile
       if (!open[id]) continue
-      if (id === 'workspaces') {
-        bodies.set(id, sectionBody($, el, id, b, t, { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60 }))
-      } else {
-        const rows = sectionBody($, el, id, b, t)
-        before += rows.length
-        bodies.set(id, rows)
-      }
+      const view = { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60 }
+      const ln: Lines = { n: 0, site: '', ...view }
+      const rows = sectionBody($, el, id, b, t, closed, view, ln)
+      // Die Bäume zählen ihre Zeilen selbst; die anderen Abschnitte zeichnen eine Zeile je Eintrag.
+      before += id === 'workspaces' || id === 'projekt' ? ln.n : rows.length
+      bodies.set(id, rows)
     }
     return (
       <Box flexDirection="column" gap={1}>
@@ -562,7 +684,7 @@ export const register: Register = on => {
                   {n === undefined ? '' : <Text size="heading" dimColor> ({n})</Text>}
                 </Button>
                 <Button key={`chevron-${id}`} plain dimColor onPress={() => toggle($, id)}>
-                  <Text size="heading">{open[id] ? '▾' : '▸'}</Text>
+                  <Text>{(open[id] ? TREE_OPEN : TREE_CLOSED).trim()}</Text>
                 </Button>
               </Box>
               {open[id] && (

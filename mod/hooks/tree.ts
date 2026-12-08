@@ -52,6 +52,20 @@ export function closing(open: { [path: string]: boolean }, path: string): string
   return Object.keys(open).filter(p => p === path || p.startsWith(`${path}/`))
 }
 
+/** Projekt der Session: vom Ordner `cwd` aufwärts der erste Ordner mit `@/`. Wirft nie. */
+export async function projectOf(cwd: string, kindOf: KindOf): Promise<string | undefined> {
+  let dir = cwd.replace(/\/+$/, '')
+  while (dir) {
+    try {
+      if ((await kindOf(`${dir}/@`)) === 'dir') return dir
+    } catch {
+      // nicht lesbar: weiter aufwärts
+    }
+    dir = dir.slice(0, dir.lastIndexOf('/'))
+  }
+  return undefined
+}
+
 /** Höchstens so viele Bytes einer Datei liest die Ansicht. */
 export const VIEW_BYTES = 256 * 1024
 /** Höchstens so viele Zeichen zeichnet die Ansicht (eine Zeichnung trägt 100000). */
