@@ -603,7 +603,7 @@ test('Menü der Titelzeile: ⋯ klappt Workspaces auf, „Workspace hinzufügen�
   expect(await ui.find({ key: 'add-workspace' })).toBeTruthy()
   calls.length = 0
   await ui.press({ key: 'add-workspace' })
-  expect(calls).toEqual(['fill Nimm einen Workspace in die Workspace-Liste auf (aibos --workspaces add): '])
+  expect(calls).toEqual(['fill Nimm einen Workspace in die Workspace-Liste auf: aibos --workspaces add "<pfad>" --plan, nach meinem Ja mit --yes. Pfad: '])
   expect(await ui.find({ key: 'add-workspace' })).toBeFalsy()
   await ui.unmount()
 })
@@ -622,7 +622,7 @@ test('Menü eines Workspace: Session starten, Info, Aus der Liste nehmen; fehlen
     expect(await ui.find({ key: 'info:/f' })).toBeTruthy()
     calls.length = 0
     await ui.press({ key: 'remove:/f' })
-    expect(calls).toEqual(['fill Nimm den Workspace /f aus der Workspace-Liste (aibos --workspaces remove)'])
+    expect(calls).toEqual(['fill Nimm den Workspace /f aus der Workspace-Liste: aibos --workspaces remove "/f" --plan, nach meinem Ja mit --yes'])
     expect(await ui.find({ key: 'remove:/f' })).toBeFalsy()
     await ui.unmount()
   })
@@ -659,6 +659,10 @@ test('Info: Pfad, Art mit Cloud-Dienst, Version, GitHub-Ort aus .git/config; Kli
     expect(await ui.find({ type: 'Text', text: 'Art: AIBOS-Drive' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: 'Version: AIBOS 0.8.0' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: 'GitHub: github.com/aibex-aibos/AIBOS' })).toBeTruthy()
+    // B82: Zeilen brechen um und sind nicht gedimmt.
+    const pathLine: any = await ui.find({ type: 'Text', text: 'Pfad: /v' })
+    expect(pathLine?.props?.wrap).toBe('wrap')
+    expect(pathLine?.props?.dimColor).toBeFalsy()
     await ui.press({ key: 'shut-0' })
     expect(await ui.find({ type: 'Text', text: 'Pfad: /v' })).toBeFalsy()
     const cloud = '/h/Library/CloudStorage/GoogleDrive-a@b.c/Meine Ablage/§C'

@@ -41,9 +41,10 @@ export const info = atom({ plugin: 'aibos-cockpit', key: 'info' } as const, NO_I
 
 // Menü an der Titelzeile Workspaces; ein Pfad beginnt immer mit `/`, der Schlüssel kann keiner sein.
 const ADD_MENU = '#workspaces'
-// Aufträge ins Eingabefeld, nicht abgeschickt (F87).
-const ADD_TEXT = 'Nimm einen Workspace in die Workspace-Liste auf (aibos --workspaces add): '
-const removeText = (root: string) => `Nimm den Workspace ${root} aus der Workspace-Liste (aibos --workspaces remove)`
+// Aufträge ins Eingabefeld, nicht abgeschickt, mit dem Ablauf Plan, dann Ja (F87; Memo 59, B83).
+const ADD_TEXT = 'Nimm einen Workspace in die Workspace-Liste auf: aibos --workspaces add "<pfad>" --plan, nach meinem Ja mit --yes. Pfad: '
+const removeText = (root: string) =>
+  `Nimm den Workspace ${root} aus der Workspace-Liste: aibos --workspaces remove "${root}" --plan, nach meinem Ja mit --yes`
 // Ein Bash-Aufruf, der die Workspace-Liste ändert: am Ende des Zuges sammelt die Mod wie mit ↻.
 const CHANGES_LIST = /\baibos\b.*\s--workspaces\s+(add|remove|--scan|--prune)\b/
 let searchAtTurnEnd = false
@@ -342,9 +343,9 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   const root = ln.roots?.find(w => w.root === path)
   let entries: any[]
   if (t.menu === undefined) {
-    // Karte Info: die erste Zeile (Pfad) wird vorn gekürzt, damit der Name sichtbar bleibt.
+    // Karte Info: so breit wie der Abschnitt, Zeilen brechen um, nicht gedimmt (Memo 59, B82).
     entries = (ln.info?.lines ?? []).map((text, i) => (
-      <Text key={`info-${i}`} dimColor={i > 0} wrap={i === 0 ? 'truncate-start' : 'truncate-end'}>
+      <Text key={`info-${i}`} wrap="wrap">
         {text}
       </Text>
     ))
@@ -376,7 +377,13 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   }
   // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter;
   // das Menü der Titelzeile (menuAt -1) immer darunter.
-  const height = entries.length + MENU_ROWS - 1
+  // Breite der Karte Info in Spalten; ihre Höhe zählt die umgebrochenen Zeilen (geschätzt).
+  const infoWidth = Math.max(24, ln.columns - 2)
+  const inner = infoWidth - 4
+  const height =
+    t.menu === undefined
+      ? (ln.info?.lines ?? []).reduce((n, text) => n + Math.max(1, Math.ceil(text.length / inner)), 0) + MENU_ROWS - 1
+      : entries.length + MENU_ROWS - 1
   const onScreen = ln.before + ln.menuAt - ln.offset
   const top = ln.menuAt >= 0 && onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - height) : ln.menuAt + 1
   // Unsichtbare Fläche über dem ganzen Baum, unter der Karte: ein Klick daneben schließt das Menü.
@@ -402,7 +409,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
       borderStyle="round"
       borderColor={MENU_BORDER}
       backgroundColor={MENU_BG}
-      {...(t.menu === undefined ? { left: 0 } : {})}
+      {...(t.menu === undefined ? { left: 0, width: infoWidth } : {})}
     >
       {entries}
     </Box>,
