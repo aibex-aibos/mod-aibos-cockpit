@@ -734,7 +734,7 @@ function countOf(id: CockpitSection, b: Blueprint): number | undefined {
 }
 
 /**
- * Antwort von `/cockpit`: die Blaupause in wenigen Zeilen, ohne Modell (Spec 01, *Befehl /cockpit*).
+ * Antwort von `/cockpit`: die Blaupause in wenigen Zeilen, ohne Modell (Spec 01 und 02, *Befehl /cockpit*; F72, F76).
  * Ein Hinweis eines Abschnitts steht in seiner Zeile (*Fehlerfälle*).
  */
 export function summaryText(b: Blueprint, m: Monitor): string {
@@ -747,10 +747,11 @@ export function summaryText(b: Blueprint, m: Monitor): string {
     const items = groups.flatMap(g => g.items)
     const names = items.map(i => (i.detail ? `${i.detail.split(' · ')[0]} ${i.version}` : `Assistent ${i.name}`).trim())
     const warn = (text?: string) => (text ? ` ⚠ ${text}` : '')
-    out.push(`Bausteine (${items.length}): ${names.join('; ') || 'keine'}${warn(d.packagesError)}`)
+    out.push(`Toolkit (${items.length}): ${names.join('; ') || 'keine'}${warn(d.packagesError)}`)
     const settingsError = d.settings.find(g => g.error)?.error
     out.push(`Einstellungen (${d.settings.length} ${d.settings.length === 1 ? 'Datei' : 'Dateien'})${warn(settingsError)}`)
-    out.push(`Hubs (${b.hubs.length}): ${b.hubs.map(h => `${h.name} (${h.origin})`).join(', ')}${warn(b.hubsError)}`)
+    const hubs = b.hubs.map(h => `${h.name} (${h.origin}${h.shadowed ? ', verdeckt' : ''})`)
+    out.push(`Hubs (${b.hubs.length}): ${hubs.join(', ')}${warn(b.hubsError)}`)
   }
   const monitor: string[] = []
   if (m.turns > 0) monitor.push(`Session ${short(inputOf(m.total))} / ${short(m.total.output)}${m.costUsd === undefined ? '' : ` / ${dollars(m.costUsd)}`}`)
@@ -759,7 +760,8 @@ export function summaryText(b: Blueprint, m: Monitor): string {
     monitor.push(`Kontext ${used} / ${short(m.contextWindow)}${m.contextPercent === undefined ? '' : ` (${m.contextPercent} %)`}`)
   }
   out.push(`Monitor: ${monitor.join('; ') || 'noch kein Zug gezählt'}`)
-  const ws = b.isSearched ? `Workspaces (${b.workspaces.length}): ${b.workspaces.map(w => w.name).join(', ') || 'keine'}` : 'Workspaces: noch nicht gesucht'
+  const wsNames = b.workspaces.map(w => `${w.name} (${[w.kind, STATE_HINTS[w.state]].filter(Boolean).join(', ')})`)
+  const ws = b.isSearched ? `Workspaces (${b.workspaces.length}): ${wsNames.join(', ') || 'keine'}` : 'Workspaces: noch nicht gesucht'
   out.push(`${ws}${b.workspacesError ? ` ⚠ ${b.workspacesError}` : ''}`)
   out.push(`Projekt: ${b.project ? b.project.slice(b.project.lastIndexOf('/') + 1) : 'keines'}`)
   return out.join('\n')

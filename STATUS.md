@@ -9,6 +9,6 @@ Umsetzungsplan: Konzept-Repo MMC-Cockpit, Memo 48, freigegeben in Memo 49.
 | 3 | Workspaces aus JSON | ☑ | `workspaces.ts`: `aibos --workspaces --json` mit `path`, `name`, `version`, `kind`, `state`; `parseVaults` und Prüfung auf `workspace.yaml` entfallen; Tests mit Art `netz`, `missing`, `unbound`, leerer Liste, Fehlerfällen |
 | 4 | Hubs aus JSON, Sammeln | ☑ | `findHubs`: `aibos --hubs --json` mit `cwd` der Session, Hubs in der Blaupause (`blueprint-2`); `hubsOf` entfällt, `aibex-aios` nur noch als Quelle eines Pakets; kein Aufruf von `aibos` am Zugende (Test); 41 Tests grün, `validate` ohne Fehler; `tsc` auf dem Rechner nicht vorhanden |
 | 5 | Leiste | ☑ | 🧩 Toolkit, ▶️ Kommando mit Seiten-Chat, Reihenfolge und Startzustand nach Spec 02; Zeichen der Art, `missing`/`unbound` gedimmt, Karten (F69, F70), Hinweis F71, verdeckter Hub; 45 Tests grün, `validate` ohne Fehler und ohne Typfehler; angesehen mit iHux (Memo 52) |
-| 6 | Befehl `/cockpit` | ☐ | |
+| 6 | Befehl `/cockpit` | ☑ | Zeile Toolkit, Hubs mit Herkunft und „verdeckt“, Workspaces mit Art und Stand außer ok (F72), keine Zeile Kommando (F76); 46 Tests grün, `validate` ohne Fehler; headless im Projekt MMC-Cockpit mit `--plugin-dir`: Text wie Spec 02, `num_turns` 0, Kosten 0 |
 | 7 | README und Prüfung | ☐ | |
 | 8 | Release-Kandidat | ☐ | |

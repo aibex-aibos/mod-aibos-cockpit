@@ -510,12 +510,40 @@ test('/cockpit: öffnet das Pane, sammelt mit Suche, antwortet nur für den Mens
   expect(r.text).toBe(
     [
       'AIBOS Cockpit',
-      'Bausteine (2): Assistent anja; skill-memo 6.1.0',
+      'Toolkit (2): Assistent anja; skill-memo 6.1.0',
       'Einstellungen (2 Dateien)',
       'Hubs (1): aibex-aibos (default)',
       'Monitor: noch kein Zug gezählt',
-      'Workspaces (1): v',
+      'Workspaces (1): v (lokal)',
       'Projekt: keines',
     ].join('\n'),
   )
+  expect(r.text).not.toContain('Kommando')
+})
+
+test('/cockpit: Hubs mit Herkunft und verdeckt, Workspaces mit Art und Stand außer ok (F72)', async ($, on) => {
+  const ws = JSON_OUT['--workspaces --json']
+  const hubs = JSON_OUT['--hubs --json']
+  JSON_OUT['--workspaces --json'] = JSON.stringify([
+    { path: '/v', name: '§AIBOS', version: '0.8.0', kind: 'aibos', state: 'ok' },
+    { path: '/c', name: '§Hugo', version: '0.7.3', kind: 'cloud', state: 'ok' },
+    { path: '/f', name: '§ProbeFehlt', version: '0.8.0', kind: 'lokal', state: 'missing' },
+    { path: '/l', name: '§ProbeLose', version: null, kind: 'lokal', state: 'unbound' },
+  ])
+  JSON_OUT['--hubs --json'] = JSON.stringify([
+    { name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'vault', shadowed: false },
+    { name: 'aibex-aibos', url: 'https://github.com/alt', origin: 'home', shadowed: true },
+  ])
+  try {
+    const { clock } = await started($, on)
+    const run = $.command.run({ command: 'cockpit', args: '', origin: { kind: 'user' }, presentation: {} } as any)
+    await clock.settle()
+    const r: any = await run
+    const lines: string[] = r.text.split('\n')
+    expect(lines).toContain('Hubs (2): aibex-aibos (vault), aibex-aibos (home, verdeckt)')
+    expect(lines).toContain('Workspaces (4): §AIBOS (aibos), §Hugo (cloud), §ProbeFehlt (lokal, fehlt), §ProbeLose (lokal, nicht gebunden)')
+  } finally {
+    JSON_OUT['--workspaces --json'] = ws ?? ''
+    JSON_OUT['--hubs --json'] = hubs ?? ''
+  }
 })
