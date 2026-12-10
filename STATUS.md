@@ -16,3 +16,5 @@ Umsetzungsplan: Konzept-Repo MMC-Cockpit, Memo 48, freigegeben in Memo 49.
 | 10 | Release-Kandidat `v0.2.0-rc2` | ☑ | `version: 0.2.0-rc2` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc2` annotiert mit Verweis auf Memos 48 und 54 |
 | 11 | Befunde B82, B83 | ☑ | Abnahme auf `v0.2.0-rc2` (Memos 57, 58), Entscheidung Memo 59: Karte Info so breit wie der Abschnitt, Zeilen umbrechend und nicht gedimmt (B82); Aufträge mit Ablauf `--plan`, nach Ja `--yes` (B83); 55 Tests grün, `validate` ohne Fehler |
 | 12 | Release-Kandidat `v0.2.0-rc3` | ☑ | `version: 0.2.0-rc3` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc3` annotiert mit Verweis auf Memos 48, 54, 59 |
+| 13 | Startzustand der Leiste | ☑ | Auftrag nach `v0.2.0-rc3` (Memo 60): beim Öffnen nur Projekt aufgeklappt, Atom `sections-6`; 55 Tests grün, `validate` bestanden |
+| 14 | Release-Kandidat `v0.2.0-rc4` | ☐ | |

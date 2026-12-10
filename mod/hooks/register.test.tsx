@@ -158,7 +158,7 @@ async function started($: any, on: any) {
   return w
 }
 
-test('Leiste: Reihenfolge nach Spec 02, Kommando und Workspaces zugeklappt', async ($, on) => {
+test('Leiste: Reihenfolge nach Spec 02, beim Start nur Projekt aufgeklappt (Memo 60)', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   const titles: string[] = []
@@ -176,7 +176,9 @@ test('Leiste: Reihenfolge nach Spec 02, Kommando und Workspaces zugeklappt', asy
     '🏵️ Workspaces (1)',
     '🗂️ Projekt',
   ])
-  expect(chevrons).toEqual(['⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏷\uFE0E'])
+  expect(chevrons).toEqual(['⏵\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏷\uFE0E'])
+  expect(await ui.find({ key: 'group-Skills' })).toBeFalsy()
+  await ui.press({ key: 'toggle-toolkit' })
   expect(String((await ui.find({ key: 'group-Skills' }))?.text)).toBe('⏷\uFE0E 🛠️ Skills (1)')
   expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
   expect(String((await ui.find({ key: 'group-Assistenten' }))?.text)).toBe('⏷\uFE0E 👤 Assistenten (1)')
@@ -193,7 +195,7 @@ test('Leiste: Klappen zeigt die Workspaces, Zeichnen ruft weder $.fs noch $.proc
   expect(String((await ui.find({ key: 'chevron-workspaces' }))?.text)).toBe('⏷\uFE0E')
   expect(await ui.find({ type: 'Text', text: /\/v/ })).toBeTruthy()
   await ui.press({ key: 'toggle-hubs' })
-  expect(String((await ui.find({ key: 'chevron-hubs' }))?.text)).toBe('⏵\uFE0E')
+  expect(String((await ui.find({ key: 'chevron-hubs' }))?.text)).toBe('⏷\uFE0E')
   expect(calls).toEqual([])
   await ui.unmount()
 })
@@ -213,6 +215,7 @@ test('Leiste: Hinweis im Abschnitt, die anderen bleiben (F5)', async ($, on) => 
   try {
     await started($, on)
     const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'toggle-toolkit' })
     expect(await ui.find({ type: 'Text', text: /lock\.yaml nicht lesbar/ })).toBeTruthy()
     expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('🌐 Hubs (1)')
     await ui.unmount()
@@ -314,6 +317,7 @@ test('Hubs: Name als Link, verdeckter gedimmt, Karte mit Herkunft und URL (F69)'
     await started($, on)
     const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
     expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('🌐 Hubs (2)')
+    await ui.press({ key: 'toggle-hubs' })
     expect(await ui.find({ type: 'Link', text: 'aibex-aibos' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: 'verdeckt' })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: 'vault · https://github.com/aibex-aibos' })).toBeTruthy()
@@ -471,6 +475,7 @@ test('Menü: Klick daneben (Fläche über dem Baum) schließt es', async ($, on)
 test('Toolkit: Gruppen klappen einzeln', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'toggle-toolkit' })
   await ui.press({ key: 'group-Skills' })
   expect(String((await ui.find({ key: 'group-Skills' }))?.text)).toBe('⏵︎ 🛠️ Skills (1)')
   expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeFalsy()
@@ -506,6 +511,7 @@ test('Projekt: ohne Ordner mit @/ ein Hinweis', async ($, on) => {
 test('Monitor: letzter Zug, Summe der Session, Kosten und Kontext', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  await ui.press({ key: 'toggle-monitor' })
   expect(await ui.find({ type: 'Text', text: /^noch kein Zug gezählt$/ })).toBeTruthy()
   const usage = { input_tokens: 12, cache_read_input_tokens: 10000, cache_creation_input_tokens: 1200, output_tokens: 456, model: 'm' }
   await $.turn.complete({ ...TURN, usage })

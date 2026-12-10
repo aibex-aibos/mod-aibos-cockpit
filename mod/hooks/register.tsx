@@ -17,18 +17,19 @@ export const blueprint = atom({ plugin: 'aibos-cockpit', key: 'blueprint' } as c
   shape: 'blueprint-2',
 })
 
-// Beim Start sind alle Abschnitte aufgeklappt außer Kommando und Workspaces (Spec 02, Leiste).
+// Beim Start ist nur der Abschnitt Projekt aufgeklappt, mit der ersten Ebene des Projekts (Spec 02, Leiste; Memo 60).
 const OPEN_AT_START: OpenSections = {
-  toolkit: true,
-  einstellungen: true,
-  hubs: true,
-  monitor: true,
+  toolkit: false,
+  einstellungen: false,
+  hubs: false,
+  monitor: false,
   kommando: false,
   workspaces: false,
   projekt: true,
 }
+// Tag geändert: ein gespeicherter Stand mit anderem Startzustand gilt nicht mehr.
 export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as const, OPEN_AT_START, {
-  shape: 'sections-5',
+  shape: 'sections-6',
 })
 
 // Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
