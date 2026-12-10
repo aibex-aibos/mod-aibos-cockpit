@@ -7,12 +7,11 @@ import type { Blueprint } from '../types'
 const FILES: Record<string, string> = {
   '/v/.aibos/config.yaml': 'aibos: 0.7.3\nassistant: anja\n',
   '/v/.aibos/lock.yaml': 'schema: 1\npackages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aibos\n',
-  '/v/.aibos/workspace.yaml': 'remotes: {}\n',
   '/h/.aibos/config.yaml': 'hosts: [claude-code]\n',
 }
 
 // Was die Mod zuletzt in die Blaupause schrieb; vor dem ersten Schreiben der Anfangswert.
-const EMPTY: Blueprint = { workspaces: [], isSearched: false, isCollecting: false }
+const EMPTY: Blueprint = { hubs: [], workspaces: [], isSearched: false, isCollecting: false }
 let written: Blueprint = EMPTY
 
 
@@ -38,7 +37,11 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir' }[]> = {
   '/v/lose/ein-sehr-langer-ordnername-damit-der-pfad-deutlich-laenger-als-vierundsechzig-zeichen-wird': [],
 }
 
-const VAULTS = '=> 1 vault\n   aibos 0.7.3  /v  (session)\n'
+// Antworten von `aibos … --json` (AIBOS 0.8.0), je Aufruf.
+const JSON_OUT: Record<string, string> = {
+  '--workspaces --json': JSON.stringify([{ path: '/v', name: 'v', version: '0.8.0', kind: 'lokal', state: 'ok' }]),
+  '--hubs --json': JSON.stringify([{ name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'default', shadowed: false }]),
+}
 
 function world(on: any, cwd = '/v') {
   const clock = mock.clock(on)
@@ -83,8 +86,8 @@ function world(on: any, cwd = '/v') {
     return { value: entries.map(x => ({ ...x, size: 0, mtimeMs: 0, isLink: false })) }
   })
   on('process.run', (_: any, e: any) => {
-    calls.push(`run ${e.argv.join(' ')}`)
-    return { value: { exitCode: 0, stdout: VAULTS, stderr: '' } }
+    calls.push(`run ${e.argv.join(" ")} @ ${e.init?.cwd}`)
+    return { value: { exitCode: 0, stdout: JSON_OUT[e.argv.slice(1).join(' ')] ?? '', stderr: '' } }
   })
   return { clock, calls, opened }
 }
@@ -98,16 +101,16 @@ test('Start: nichts im Start selbst, danach Sammeln mit Suche', async ($, on) =>
   expect(calls).toEqual([])
 
   await clock.settle()
-  expect(calls).toContain('run /h/.aibos/bin/aibos --vaults')
-  expect(calls).toContain('stat /v/.aibos/workspace.yaml')
+  expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
+  expect(calls).toContain('run /h/.aibos/bin/aibos --hubs --json @ /v')
 
   const b = written
   expect(b.isCollecting).toBe(false)
   expect(b.isSearched).toBe(true)
-  expect(b.workspaces).toEqual([{ name: 'v', root: '/v' }])
+  expect(b.workspaces).toEqual([{ name: 'v', root: '/v', kind: 'lokal', state: 'ok', version: '0.8.0' }])
   expect(b.data?.assistant).toBe('anja')
   expect(b.data?.packages.map(p => `${p.name} ${p.version}`)).toEqual(['skill-memo 6.1.0'])
-  expect(b.data?.hubs.map(h => h.origin)).toEqual(['default'])
+  expect(b.hubs.map(h => `${h.name} ${h.origin}`)).toEqual(['aibex-aibos default'])
 })
 
 test('Zugende: Sammeln ohne Suche, die Workspaces bleiben', async ($, on) => {
@@ -121,7 +124,8 @@ test('Zugende: Sammeln ohne Suche, die Workspaces bleiben', async ($, on) => {
   await clock.settle()
   expect(calls.some(c => c.startsWith('read /v/.aibos/config.yaml'))).toBe(true)
   expect(calls.some(c => c.startsWith('run '))).toBe(false)
-  expect((written).workspaces).toEqual([{ name: 'v', root: '/v' }])
+  expect((written).workspaces.map(w => w.name)).toEqual(['v'])
+  expect((written).hubs.map(h => h.name)).toEqual(['aibex-aibos'])
 })
 
 test('Zugende eines Subagenten sammelt nicht', async ($, on) => {
@@ -192,7 +196,7 @@ test('Leiste: ↻ sammelt neu, mit Suche', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   await ui.press({ key: 'refresh' })
   await clock.settle()
-  expect(calls).toContain('run /h/.aibos/bin/aibos --vaults')
+  expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
   await ui.unmount()
 })
 
@@ -416,7 +420,7 @@ test('/cockpit: öffnet das Pane, sammelt mit Suche, antwortet nur für den Mens
   await clock.settle()
   const r: any = await run
   expect(opened).toContain('aibos-cockpit AIBOS Cockpit')
-  expect(calls).toContain('run /h/.aibos/bin/aibos --vaults')
+  expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
   expect(r.isTextDisplayOnly).toBe(true)
   expect(r.text).toBe(
     [

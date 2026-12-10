@@ -90,11 +90,7 @@ test('Kette, Assistent, Pakete, Hubs und Einstellungen', async () => {
     { name: 'assistant-anja', version: '0.8.0', source: 'aibex-aibos', project: '/v' },
     { name: 'knowledge-guided-dialog', version: '0.3.0', source: 'aibex-aibos', project: '/v' },
   ])
-  expect(d.hubs).toEqual([
-    { name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'Vault' },
-    { name: 'probe-hub', url: 'https://example.org/probe-hub', origin: 'Vault' },
-    { name: 'home-hub', url: 'https://github.com/home-hub', origin: 'Home' },
-  ])
+  expect('hubs' in d).toBe(false)
   expect(d.settings.map(g => g.origin)).toEqual(['~', '/v', '/v/M'])
   expect(d.settings[1]?.settings).toEqual([
     { key: 'aibos', value: '0.7.3' },
@@ -102,13 +98,11 @@ test('Kette, Assistent, Pakete, Hubs und Einstellungen', async () => {
     { key: 'assistant', value: 'anja' },
     { key: 'hubs', value: '[2]' },
   ])
-  expect(d.hubsError).toBeUndefined()
   expect(d.packagesError).toBeUndefined()
 })
 
-test('ohne Hub-Liste gilt aibex-aibos (default)', async () => {
+test('nur Vault-Root: kein Assistent, keine Pakete', async () => {
   const d = await readData('/v', '/leer', reader({ '/v/.aibos/config.yaml': 'aibos: 0.7.3\n' }))
-  expect(d.hubs).toEqual([{ name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'default' }])
   expect(d.assistant).toBeUndefined()
   expect(d.packages).toEqual([])
   expect(d.settings.map(g => g.origin)).toEqual(['/v'])
@@ -118,7 +112,6 @@ test('ohne Vault-Root: Kette leer, kein Abbruch', async () => {
   const d = await readData('/x/y', '/h', reader({ '/h/.aibos/config.yaml': 'hosts: [claude-code]\n' }))
   expect(d.chain).toEqual([])
   expect(d.vaultRoot).toBeUndefined()
-  expect(d.hubs[0]?.origin).toBe('default')
   expect(d.settings.map(g => g.origin)).toEqual(['~'])
 })
 
@@ -146,14 +139,12 @@ test('nicht lesbare Datei wird zum Hinweis', async () => {
   const d = await readData('/v', '/h', read)
   expect(d.settings[0]?.origin).toBe('~')
   expect(d.settings[0]?.error).toBe('/h/.aibos/config.yaml nicht lesbar')
-  expect(d.hubs.map(h => h.origin)).toEqual(['Vault', 'Vault'])
 })
 
-test('aibex-aios gilt bis 0.8 als aibex-aibos', async () => {
+test('aibex-aios gilt als Quelle eines Pakets weiter als aibex-aibos', async () => {
   const d = await readData('/v', '/h', reader({
     '/v/.aibos/config.yaml': 'aibos: 0.7.3\nhubs:\n  - aibex-aios\n',
     '/v/.aibos/lock.yaml': 'packages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aios\n',
   }))
-  expect(d.hubs).toEqual([{ name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'Vault' }])
   expect(d.packages[0]?.source).toBe('aibex-aibos')
 })

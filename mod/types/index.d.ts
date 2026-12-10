@@ -13,7 +13,8 @@ export type ConfigFile = {
   error?: string
 }
 
-export type Hub = { name: string; url: string; origin: 'Vault' | 'Home' | 'default' }
+/** Ein Eintrag der wirksamen Hub-Liste aus `aibos --hubs --json` (Spec 02, Hubs). */
+export type Hub = { name: string; url: string; origin: string; shadowed: boolean }
 export type Package = { name: string; version: string; source: string; project: string }
 export type Setting = { key: string; value: string }
 export type SettingsGroup = { origin: string; settings: Setting[]; error?: string }
@@ -21,19 +22,29 @@ export type SettingsGroup = { origin: string; settings: Setting[]; error?: strin
 export type Data = {
   chain: ConfigFile[]
   vaultRoot?: string
-  hubs: Hub[]
-  hubsError?: string
   assistant?: string
   packages: Package[]
   packagesError?: string
   settings: SettingsGroup[]
 }
 
-export type Workspace = { name: string; root: string }
+/** Ein Eintrag der Workspace-Liste aus `aibos --workspaces --json` (Spec 02, Workspaces). */
+export type Workspace = {
+  name: string
+  root: string
+  /** Art: lokal, cloud, aibos, netz. */
+  kind: string
+  /** Stand: ok, missing, unbound. */
+  state: string
+  version?: string
+}
 
 export type Blueprint = {
-  /** Hubs, Bausteine, Einstellungen; fehlt vor dem ersten Sammeln. */
+  /** Toolkit, Einstellungen; fehlt vor dem ersten Sammeln. */
   data?: Data
+  /** Ergebnis des letzten Aufrufs von `aibos --hubs --json`. */
+  hubs: Hub[]
+  hubsError?: string
   /** Ergebnis der letzten Suche nach Workspaces. */
   workspaces: Workspace[]
   workspacesError?: string

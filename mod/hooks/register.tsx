@@ -4,17 +4,17 @@ import type { Register } from 'claude-code'
 import type { Blueprint, ClosedGroups, CockpitSection, Monitor, OpenSections, Package, Tokens, Tree, TreeEntry, Viewer } from '../types'
 import { readData, type ReadText } from './data'
 import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
-import { findWorkspaces, type Exists, type RunAibos } from './workspaces'
+import { findHubs, findWorkspaces, type RunAibos } from './workspaces'
 
 // AIBOS Cockpit (mod-aibos-cockpit 0.1.0), Spezifikation: MMC-Cockpit, @Spec/01.
 // Schritt 4: Blaupause in $.state und Sammeln. Schritt 5: Leiste. Schritt 6: Baum. Gesammelt wird nie im Zeichnen und nie
 // im Session-Start selbst, sondern danach über $.clock.after (Spec 01, Sammeln und Blaupause).
 
-const EMPTY: Blueprint = { workspaces: [], isSearched: false, isCollecting: false }
+const EMPTY: Blueprint = { hubs: [], workspaces: [], isSearched: false, isCollecting: false }
 
 // Tag ändern, wenn sich die Felder der Blaupause ändern: ein alter Wert wird dann verworfen.
 export const blueprint = atom({ plugin: 'aibos-cockpit', key: 'blueprint' } as const, EMPTY, {
-  shape: 'blueprint-1',
+  shape: 'blueprint-2',
 })
 
 // Beim Start sind alle Abschnitte aufgeklappt außer Workspaces (F7).
@@ -105,7 +105,11 @@ const AIBOS_TIMEOUT_MS = 30000
 // Ein Sammeln nach dem anderen; ein neuer Auftrag wartet, bis das laufende fertig ist.
 let queue: Promise<void> = Promise.resolve()
 
-/** Sammelt Hubs, Bausteine, Einstellungen und, mit `search`, die Workspaces. Wirft nie. */
+/**
+ * Sammelt Toolkit, Einstellungen und Projekt; mit `search` (Start und ↻) dazu Workspaces und Hubs
+ * aus `aibos … --json`. Am Ende eines Zuges ruft die Mod `aibos` nicht auf (Spec 02, Sammeln und Blaupause).
+ * Wirft nie.
+ */
 async function collect($: any, search: boolean): Promise<void> {
   await update($, blueprint, b => ({ ...b, isCollecting: true }))
   let next: Partial<Blueprint> = {}
@@ -129,18 +133,18 @@ async function collect($: any, search: boolean): Promise<void> {
       }
     })
     if (search) {
+      // Im Arbeitsverzeichnis der Session, damit die Hub-Liste ihres Projekts gilt (Memo 39, H8).
       const run: RunAibos = args =>
-        $.process.run([`${home}/.aibos/bin/aibos`, ...args], { timeoutMs: AIBOS_TIMEOUT_MS })
-      const exists: Exists = async path => {
-        try {
-          await $.fs.stat(path)
-          return true
-        } catch {
-          return false
-        }
+        $.process.run([`${home}/.aibos/bin/aibos`, ...args], { cwd, timeoutMs: AIBOS_TIMEOUT_MS })
+      const [found, hubs] = await Promise.all([findWorkspaces(run), findHubs(run)])
+      next = {
+        ...next,
+        workspaces: found.workspaces,
+        workspacesError: found.error,
+        hubs: hubs.hubs,
+        hubsError: hubs.error,
+        isSearched: true,
       }
-      const found = await findWorkspaces(run, exists)
-      next = { ...next, workspaces: found.workspaces, workspacesError: found.error, isSearched: true }
     }
   } catch (err) {
     // Nur ein Fehler außerhalb der Lesefunktionen kommt hierher; die alte Blaupause bleibt.
@@ -592,17 +596,18 @@ function sectionBody(
     ]
   }
   if (id === 'monitor') return monitorRows(el, view?.monitor, { before: view?.before ?? 0, offset: view?.offset ?? 0 })
-  if (!d) return [<Text dimColor>noch nicht gesammelt</Text>]
   if (id === 'hubs') {
-    const rows: any[] = d.hubs.map(hub => (
+    if (!b.isSearched) return [<Text dimColor>noch nicht gesammelt</Text>]
+    const rows: any[] = b.hubs.map(hub => (
       <Box flexDirection="row" gap={1}>
         <Link href={hub.url}>{hub.name}</Link>
         <Text dimColor>{hub.origin}</Text>
       </Box>
     ))
-    if (d.hubsError) rows.push(hint(d.hubsError))
+    if (b.hubsError) rows.push(hint(b.hubsError))
     return rows
   }
+  if (!d) return [<Text dimColor>noch nicht gesammelt</Text>]
   if (id === 'bausteine') {
     const rows: any[] = []
     for (const group of groupPackages(d.packages, d.assistant)) {
@@ -670,10 +675,9 @@ async function toggle($: any, id: CockpitSection): Promise<void> {
 /** Zahl der Einträge eines Abschnitts (wie in der Zusammenfassung von `/cockpit`). */
 function countOf(id: CockpitSection, b: Blueprint): number | undefined {
   const d = b.data
-  if (id === 'workspaces') return b.isSearched ? b.workspaces.length : undefined
+  if (id === 'workspaces' || id === 'hubs') return b.isSearched ? (id === 'hubs' ? b.hubs : b.workspaces).length : undefined
   if (id === 'projekt' || id === 'monitor') return undefined
   if (!d) return undefined
-  if (id === 'hubs') return d.hubs.length
   if (id === 'bausteine') return groupPackages(d.packages, d.assistant).reduce((n, g) => n + g.items.length, 0)
   return d.settings.length
 }
@@ -695,7 +699,7 @@ export function summaryText(b: Blueprint, m: Monitor): string {
     out.push(`Bausteine (${items.length}): ${names.join('; ') || 'keine'}${warn(d.packagesError)}`)
     const settingsError = d.settings.find(g => g.error)?.error
     out.push(`Einstellungen (${d.settings.length} ${d.settings.length === 1 ? 'Datei' : 'Dateien'})${warn(settingsError)}`)
-    out.push(`Hubs (${d.hubs.length}): ${d.hubs.map(h => `${h.name} (${h.origin})`).join(', ')}${warn(d.hubsError)}`)
+    out.push(`Hubs (${b.hubs.length}): ${b.hubs.map(h => `${h.name} (${h.origin})`).join(', ')}${warn(b.hubsError)}`)
   }
   const monitor: string[] = []
   if (m.turns > 0) monitor.push(`Session ${short(inputOf(m.total))} / ${short(m.total.output)}${m.costUsd === undefined ? '' : ` / ${dollars(m.costUsd)}`}`)

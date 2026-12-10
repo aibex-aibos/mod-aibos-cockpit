@@ -1,7 +1,7 @@
 // Lesen der Daten für das AIBOS Cockpit (Spec 01: Leiste, Fehlerfälle; Memo 14: F8–F10).
 // Reine Funktionen: Dateien kommen über einen Leser herein, damit Tests ohne $ auskommen.
 
-import type { ConfigFile, Data, Hub, Package, SettingsGroup, Yaml } from '../types'
+import type { ConfigFile, Data, Package, SettingsGroup, Yaml } from '../types'
 
 /** Liest eine Datei; `null` heißt: es gibt sie nicht. Wirft, wenn sie nicht lesbar ist. */
 export type ReadText = (path: string) => Promise<string | null>
@@ -185,43 +185,9 @@ export async function readChain(cwd: string, read: ReadText): Promise<{ chain: C
   return { chain }
 }
 
-/** Bis AIBOS 0.8 gilt der alte Hub aibex-aios als aibex-aibos (Spec 06, Hubs). */
+/** Quelle eines Pakets in lock.yaml: der alte Hub aibex-aios gilt als aibex-aibos (Spec 01, Bausteine). */
 function hubName(name: string): string {
   return name === 'aibex-aios' ? 'aibex-aibos' : name
-}
-
-function hubEntries(list: Yaml | undefined, origin: 'Vault' | 'Home'): Hub[] {
-  if (!Array.isArray(list)) return []
-  const out: Hub[] = []
-  for (const item of list) {
-    if (typeof item === 'string') {
-      const name = hubName(item)
-      out.push({ name, url: `https://github.com/${name}`, origin })
-    } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-      for (const [name, url] of Object.entries(item)) {
-        out.push({ name: hubName(name), url: String(url), origin })
-      }
-    }
-  }
-  return out
-}
-
-/** Hub-Liste nach Spec 06 von AIBOS: erst Vault-Root, dann Home; gleicher Name: Vault gilt; ohne Eintrag aibex-aibos. */
-export function hubsOf(vault: ConfigFile | undefined, home: ConfigFile | undefined): { hubs: Hub[]; error?: string } {
-  const errors = [vault?.error, home?.error].filter(Boolean) as string[]
-  const vaultList = vault?.data?.hubs
-  const homeList = home?.data?.hubs
-  if (vaultList === undefined && homeList === undefined) {
-    return {
-      hubs: [{ name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'default' }],
-      error: errors[0],
-    }
-  }
-  const hubs = hubEntries(vaultList, 'Vault')
-  for (const h of hubEntries(homeList, 'Home')) {
-    if (!hubs.some(x => x.name === h.name)) hubs.push(h)
-  }
-  return { hubs, error: errors[0] }
 }
 
 /** Assistent der Session: nächstgelegener Eintrag `assistant` der Kette (F10). */
@@ -271,19 +237,15 @@ export function settingsOf(chain: ConfigFile[], home: ConfigFile | undefined, ho
   }))
 }
 
-/** Alles für die Abschnitte Hubs, Bausteine und Einstellungen. */
+/** Alles für die Abschnitte Toolkit und Einstellungen; Hubs kommen aus `aibos --hubs --json`. */
 export async function readData(cwd: string, home: string, read: ReadText): Promise<Data> {
   const { chain, vaultRoot } = await readChain(cwd, read)
   const homeGot = await readYaml(read, `${home}/.aibos/config.yaml`)
   const homeFile: ConfigFile | undefined = homeGot ? { dir: home, ...homeGot } : undefined
-  const vaultFile = vaultRoot ? chain.find(c => c.dir === vaultRoot) : undefined
-  const { hubs, error: hubsError } = hubsOf(vaultFile, homeFile)
   const { packages, error: packagesError } = await readPackages(chain, read)
   return {
     chain,
     vaultRoot,
-    hubs,
-    hubsError,
     assistant: assistantOf(chain),
     packages,
     packagesError,

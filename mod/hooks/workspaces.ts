@@ -1,59 +1,67 @@
-// Suche nach Workspaces für das AIBOS Cockpit (Spec 01: Workspaces; Memo 07, F12).
-// In 0.1 gelten als Workspaces die Vaults aus `aibos --vaults` ohne `missing`,
-// deren Ordner eine `.aibos/workspace.yaml` hat. Reine Funktionen: Aufruf und
-// Prüfung kommen von außen (in der Mod $.process.run und $.fs.stat).
+// Workspaces und Hubs für das AIBOS Cockpit aus AIBOS 0.8 (Spec 02: Workspaces, Hubs).
+// Die Mod liest `aibos --workspaces --json` und `aibos --hubs --json` und übernimmt die
+// Listen unverändert. Reine Funktionen: der Aufruf kommt von außen (in der Mod $.process.run).
 
-import type { Workspace } from '../types'
+import type { Hub, Workspace } from '../types'
 
 export type RunResult = { exitCode: number; stdout: string; stderr: string }
 /** Ruft `aibos` mit den Argumenten auf. */
 export type RunAibos = (args: string[]) => Promise<RunResult>
-/** Gibt an, ob die Datei da ist; wirft nie. */
-export type Exists = (path: string) => Promise<boolean>
 
-export type Vault = { status: string; root: string }
+type Found<T> = { items: T[]; error?: string }
 
-const LINE = /^\s+(aibos \S+|none|missing)\s+(\/.*?)(?: {2}\(([^)]*)\))?\s*$/
-
-/** Liest die Ausgabe von `aibos --vaults` (AIBOS 0.7.3); wirft, wenn die Kopfzeile fehlt. */
-export function parseVaults(stdout: string): Vault[] {
-  const lines = stdout.split('\n')
-  if (!lines.some(l => /^=> \d+ vaults?\b/.test(l))) throw new Error('Kopfzeile fehlt')
-  const out: Vault[] = []
-  for (const l of lines) {
-    const m = LINE.exec(l)
-    const status = m?.[1]
-    const root = m?.[2]
-    if (status !== undefined && root !== undefined) out.push({ status, root })
-  }
-  return out
+function isObject(v: unknown): v is { [key: string]: unknown } {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
 }
 
-function baseName(path: string): string {
-  return path.replace(/\/+$/, '').split('/').pop() ?? path
-}
-
-/** Workspaces in der Reihenfolge der Ausgabe von `aibos --vaults`. */
-export async function findWorkspaces(run: RunAibos, exists: Exists): Promise<{ workspaces: Workspace[]; error?: string }> {
+/** Ruft `aibos <args>` auf und liest eine JSON-Liste; jeder Fehler wird zum Hinweis (Spec 02, Fehlerfälle). */
+async function readList<T>(run: RunAibos, args: string[], item: (v: unknown) => T | undefined): Promise<Found<T>> {
+  const call = `aibos ${args.join(' ')}`
   let res: RunResult
   try {
-    res = await run(['--vaults'])
+    res = await run(args)
   } catch (err) {
-    return { workspaces: [], error: `aibos --vaults nicht aufrufbar (${err instanceof Error ? err.message : String(err)})` }
+    return { items: [], error: `${call} nicht aufrufbar (${err instanceof Error ? err.message : String(err)})` }
   }
-  if (res.exitCode !== 0) {
-    return { workspaces: [], error: `aibos --vaults gescheitert (Exit ${res.exitCode})` }
-  }
-  let vaults: Vault[]
+  if (res.exitCode !== 0) return { items: [], error: `${call} gescheitert (Exit ${res.exitCode})` }
+  let parsed: unknown
   try {
-    vaults = parseVaults(res.stdout)
-  } catch (err) {
-    return { workspaces: [], error: `Ausgabe von aibos --vaults nicht lesbar (${err instanceof Error ? err.message : String(err)})` }
+    parsed = JSON.parse(res.stdout)
+  } catch {
+    return { items: [], error: `Ausgabe von ${call} nicht lesbar (kein JSON)` }
   }
-  const workspaces: Workspace[] = []
-  for (const v of vaults) {
-    if (v.status === 'missing') continue
-    if (await exists(`${v.root}/.aibos/workspace.yaml`)) workspaces.push({ name: baseName(v.root), root: v.root })
+  if (!Array.isArray(parsed)) return { items: [], error: `Ausgabe von ${call} nicht lesbar (keine Liste)` }
+  const items: T[] = []
+  for (const v of parsed) {
+    const it = item(v)
+    if (it === undefined) return { items: [], error: `Ausgabe von ${call} nicht lesbar (Eintrag ohne Pflichtfeld)` }
+    items.push(it)
   }
-  return { workspaces }
+  return { items }
+}
+
+function workspaceOf(v: unknown): Workspace | undefined {
+  if (!isObject(v)) return undefined
+  const { path, name, version, kind, state } = v
+  if (typeof path !== 'string' || typeof name !== 'string' || typeof kind !== 'string' || typeof state !== 'string') return undefined
+  return { name, root: path, kind, state, ...(typeof version === 'string' && version !== '' ? { version } : {}) }
+}
+
+function hubOf(v: unknown): Hub | undefined {
+  if (!isObject(v)) return undefined
+  const { name, url, origin, shadowed } = v
+  if (typeof name !== 'string' || typeof url !== 'string' || typeof origin !== 'string') return undefined
+  return { name, url, origin, shadowed: shadowed === true }
+}
+
+/** Workspaces in der Reihenfolge der Workspace-Liste (`aibos --workspaces --json`). */
+export async function findWorkspaces(run: RunAibos): Promise<{ workspaces: Workspace[]; error?: string }> {
+  const { items, error } = await readList(run, ['--workspaces', '--json'], workspaceOf)
+  return error ? { workspaces: [], error } : { workspaces: items }
+}
+
+/** Die wirksame Hub-Liste (`aibos --hubs --json`, im Arbeitsverzeichnis der Session). */
+export async function findHubs(run: RunAibos): Promise<{ hubs: Hub[]; error?: string }> {
+  const { items, error } = await readList(run, ['--hubs', '--json'], hubOf)
+  return error ? { hubs: [], error } : { hubs: items }
 }
