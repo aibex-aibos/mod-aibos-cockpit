@@ -80,6 +80,9 @@ export type Tree = {
   menu?: string
 }
 
+/** Karte Info eines Workspace (Spec 02, Menüs der Workspaces): Vault-Root und Zeilen; ohne `id` keine Karte. */
+export type Info = { id?: string; lines: string[] }
+
 /** Die Datei, die das Pane der Ansicht zeigt: nur lesend. */
 export type Viewer = {
   path?: string
@@ -120,6 +123,6 @@ export type OpenSections = { [S in CockpitSection]: boolean }
 
 declare module 'claude-code' {
   interface PluginState {
-    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections>; tree: Shaped<Tree>; viewer: Shaped<Viewer>; groups: Shaped<ClosedGroups>; monitor: Shaped<Monitor> }
+    'aibos-cockpit': { blueprint: Shaped<Blueprint>; sections: Shaped<OpenSections>; tree: Shaped<Tree>; viewer: Shaped<Viewer>; groups: Shaped<ClosedGroups>; monitor: Shaped<Monitor>; info: Shaped<Info> }
   }
 }

@@ -573,3 +573,123 @@ test('/cockpit: Hubs mit Herkunft und verdeckt, Workspaces mit Art und Stand au�
     JSON_OUT['--hubs --json'] = hubs ?? ''
   }
 })
+
+// Menüs der Workspaces (Spec 02; Memo 54, F86–F89).
+
+const MENU_WS = JSON.stringify([
+  { path: '/v', name: 'v', version: '0.8.0', kind: 'aibos', state: 'ok' },
+  { path: '/h/Library/CloudStorage/GoogleDrive-a@b.c/Meine Ablage/§C', name: '§C', version: '0.7.3', kind: 'cloud', state: 'ok' },
+  { path: '/f', name: '§Fehlt', version: '0.8.0', kind: 'lokal', state: 'missing' },
+])
+
+async function withMenuWorkspaces(fn: () => Promise<void>) {
+  const before = JSON_OUT['--workspaces --json']
+  JSON_OUT['--workspaces --json'] = MENU_WS
+  FILES['/v/.git/config'] = '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/aibex-aibos/AIBOS\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+  try {
+    await fn()
+  } finally {
+    JSON_OUT['--workspaces --json'] = before ?? ''
+    delete FILES['/v/.git/config']
+  }
+}
+
+test('Menü der Titelzeile: ⋯ klappt Workspaces auf, „Workspace hinzufügen“ füllt den Auftrag ein', async ($, on) => {
+  const { calls } = await started($, on)
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  expect(await ui.find({ key: 'dir:/v' })).toBeFalsy()
+  await ui.press({ key: 'menu:#workspaces' })
+  expect(await ui.find({ key: 'dir:/v' })).toBeTruthy()
+  expect(await ui.find({ key: 'add-workspace' })).toBeTruthy()
+  calls.length = 0
+  await ui.press({ key: 'add-workspace' })
+  expect(calls).toEqual(['fill Nimm einen Workspace in die Workspace-Liste auf (aibos --workspaces add): '])
+  expect(await ui.find({ key: 'add-workspace' })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Menü eines Workspace: Session starten, Info, Aus der Liste nehmen; fehlender ohne Session starten', async ($, on) => {
+  await withMenuWorkspaces(async () => {
+    const { calls } = await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'chevron-workspaces' })
+    await ui.press({ key: 'menu:/v' })
+    expect(await ui.find({ key: 'start:/v' })).toBeTruthy()
+    expect(await ui.find({ key: 'info:/v' })).toBeTruthy()
+    expect(await ui.find({ key: 'remove:/v' })).toBeTruthy()
+    await ui.press({ key: 'menu:/f' })
+    expect(await ui.find({ key: 'start:/f' })).toBeFalsy()
+    expect(await ui.find({ key: 'info:/f' })).toBeTruthy()
+    calls.length = 0
+    await ui.press({ key: 'remove:/f' })
+    expect(calls).toEqual(['fill Nimm den Workspace /f aus der Workspace-Liste (aibos --workspaces remove)'])
+    expect(await ui.find({ key: 'remove:/f' })).toBeFalsy()
+    await ui.unmount()
+  })
+})
+
+test('Menü im Projekt: auch ein Workspace hat dort nur „Session starten“', async ($, on) => {
+  const before = JSON_OUT['--workspaces --json']
+  JSON_OUT['--workspaces --json'] = JSON.stringify([{ path: '/v/P-Projekt', name: 'P-Projekt', version: '0.8.0', kind: 'lokal', state: 'ok' }])
+  try {
+    const { clock } = world(on, '/v/P-Projekt')
+    await $.session.start({ cwd: '/v/P-Projekt', surface: 'desktop', isInteractive: true })
+    await clock.settle()
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'menu:p:/v/P-Projekt' })
+    expect(await ui.find({ key: 'start:p:/v/P-Projekt' })).toBeTruthy()
+    expect(await ui.find({ key: 'info:p:/v/P-Projekt' })).toBeFalsy()
+    await ui.unmount()
+  } finally {
+    JSON_OUT['--workspaces --json'] = before ?? ''
+  }
+})
+
+test('Info: Pfad, Art mit Cloud-Dienst, Version, GitHub-Ort aus .git/config; Klick daneben schließt (F88, F89)', async ($, on) => {
+  await withMenuWorkspaces(async () => {
+    const { calls } = await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'chevron-workspaces' })
+    await ui.press({ key: 'menu:/v' })
+    calls.length = 0
+    await ui.press({ key: 'info:/v' })
+    expect(calls).toEqual(['read /v/.git/config'])
+    expect(await ui.find({ key: 'info:/v' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: 'Pfad: /v' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Art: AIBOS-Drive' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'Version: AIBOS 0.8.0' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'GitHub: github.com/aibex-aibos/AIBOS' })).toBeTruthy()
+    await ui.press({ key: 'shut-0' })
+    expect(await ui.find({ type: 'Text', text: 'Pfad: /v' })).toBeFalsy()
+    const cloud = '/h/Library/CloudStorage/GoogleDrive-a@b.c/Meine Ablage/§C'
+    await ui.press({ key: `menu:${cloud}` })
+    await ui.press({ key: `info:${cloud}` })
+    expect(await ui.find({ type: 'Text', text: 'Art: Cloud-Drive · Google Drive (a@b.c)' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^GitHub:/ })).toBeFalsy()
+    await ui.press({ key: 'menu:/f' })
+    expect(await ui.find({ type: 'Text', text: /^Art: Cloud-Drive/ })).toBeFalsy()
+    calls.length = 0
+    await ui.press({ key: 'info:/f' })
+    expect(calls).toEqual([])
+    expect(await ui.find({ type: 'Text', text: 'Version: AIBOS 0.8.0 · fehlt' })).toBeTruthy()
+    await ui.unmount()
+  })
+})
+
+test('Liste neu: ein Bash-Aufruf von aibos --workspaces remove sammelt am Zugende mit Suche, sonst nicht', async ($, on) => {
+  on('tool.call', () => ({ result: {} }))
+  const { clock, calls } = await started($, on)
+  calls.length = 0
+  await $.tool.call({ tool: 'Bash', command: 'ls /v' })
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(calls.some(c => c.startsWith('run '))).toBe(false)
+  await $.tool.call({ tool: 'Bash', command: '/h/.aibos/bin/aibos --workspaces remove /f --yes' })
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
+  calls.length = 0
+  await $.turn.complete(TURN)
+  await clock.settle()
+  expect(calls.some(c => c.startsWith('run '))).toBe(false)
+})

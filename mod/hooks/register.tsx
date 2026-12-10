@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Blueprint, ClosedGroups, CockpitSection, Monitor, OpenSections, Package, Tokens, Tree, TreeEntry, Viewer } from '../types'
+import type { Blueprint, ClosedGroups, CockpitSection, Info, Monitor, OpenSections, Package, Tokens, Tree, TreeEntry, Viewer, Workspace } from '../types'
 import { readData, type ReadText } from './data'
 import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
-import { findHubs, findWorkspaces, type RunAibos } from './workspaces'
+import { findHubs, findWorkspaces, infoLines, type RunAibos } from './workspaces'
 
 // AIBOS Cockpit (mod-aibos-cockpit 0.2.0), Spezifikation: MMC-Cockpit, @Spec/02 mit @Spec/01.
 // Blaupause in $.state, Sammeln, Leiste, Baum. Gesammelt wird nie im Zeichnen und nie im Session-Start
@@ -34,6 +34,19 @@ export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as con
 // Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
 const NO_TREE: Tree = { open: {}, levels: {} }
 export const tree = atom({ plugin: 'aibos-cockpit', key: 'tree' } as const, NO_TREE, { shape: 'tree-1' })
+
+// Karte Info eines Workspace (Spec 02, Menüs der Workspaces; Memo 54, F88).
+const NO_INFO: Info = { lines: [] }
+export const info = atom({ plugin: 'aibos-cockpit', key: 'info' } as const, NO_INFO, { shape: 'info-1' })
+
+// Menü an der Titelzeile Workspaces; ein Pfad beginnt immer mit `/`, der Schlüssel kann keiner sein.
+const ADD_MENU = '#workspaces'
+// Aufträge ins Eingabefeld, nicht abgeschickt (F87).
+const ADD_TEXT = 'Nimm einen Workspace in die Workspace-Liste auf (aibos --workspaces add): '
+const removeText = (root: string) => `Nimm den Workspace ${root} aus der Workspace-Liste (aibos --workspaces remove)`
+// Ein Bash-Aufruf, der die Workspace-Liste ändert: am Ende des Zuges sammelt die Mod wie mit ↻.
+const CHANGES_LIST = /\baibos\b.*\s--workspaces\s+(add|remove|--scan|--prune)\b/
+let searchAtTurnEnd = false
 
 // Symbole im Baum: Projektordner (mit `@/`), Paket-Repo (Ordner direkt in `@Package`), Schublade (Name mit `@`),
 // anderer Ordner; Dateien ohne.
@@ -195,11 +208,47 @@ async function loadLevel($: any, path: string): Promise<void> {
 async function closeMenu($: any): Promise<void> {
   const t = await read($, tree)
   if (t.menu !== undefined) await update($, tree, x => ({ ...x, menu: undefined }))
+  const i = await read($, info)
+  if (i.id !== undefined) await update($, info, () => NO_INFO)
 }
 
-/** Öffnet oder schließt das Menü eines Ordners. */
-function toggleMenu($: any, path: string): Promise<unknown> {
-  return update($, tree, t => ({ ...t, menu: t.menu === path ? undefined : path }))
+/** Öffnet oder schließt das Menü eines Ordners; eine Karte Info schließt dabei. */
+async function toggleMenu($: any, path: string): Promise<void> {
+  const i = await read($, info)
+  if (i.id !== undefined) await update($, info, () => NO_INFO)
+  await update($, tree, t => ({ ...t, menu: t.menu === path ? undefined : path }))
+}
+
+/** ⋯ an der Titelzeile Workspaces: klappt den Abschnitt auf und öffnet das Menü „Workspace hinzufügen“. */
+async function toggleAddMenu($: any): Promise<void> {
+  const open = await read($, sections)
+  if (!open.workspaces) await update($, sections, o => ({ ...o, workspaces: true }))
+  await toggleMenu($, ADD_MENU)
+}
+
+/** „Workspace hinzufügen“ und „Aus der Liste nehmen“: Auftrag ins Eingabefeld, nicht abgeschickt (F87). */
+async function fillOrder($: any, text: string): Promise<void> {
+  await closeMenu($)
+  await $.prompt.fill({ text })
+}
+
+/** „Info“: Karte mit Pfad, Art, Version; das Remote liest die Mod hier aus `.git/config`, nie beim Zeichnen (F88, F89). */
+async function showInfo($: any, root: string): Promise<void> {
+  await closeMenu($)
+  const w = (await read($, blueprint)).workspaces.find(x => x.root === root)
+  if (!w) return
+  const home: string = (await $.env.get('HOME')) ?? ''
+  const hint = STATE_HINTS[w.state]
+  await update($, info, () => ({ id: root, lines: infoLines(w, home, null, hint) }))
+  if (w.state === 'missing') return
+  let config: string
+  try {
+    config = await $.fs.read(`${root}/.git/config`)
+  } catch {
+    return
+  }
+  const lines = infoLines(w, home, config, hint)
+  await update($, info, i => (i.id === root ? { id: root, lines } : i))
 }
 
 /** Menüpunkt „Session starten“: schreibt den Auftrag ins Eingabefeld; abgeschickt wird von Hand. */
@@ -218,7 +267,19 @@ async function sideChat($: any): Promise<void> {
  * Zählt die Zeilen des Baums beim Zeichnen; merkt sich die Zeile mit offenem Menü. `before` sind die
  * Zeilen des Panes über dem Baum, `offset` und `rows` das sichtbare Fenster (geschätzt, in Zeilen).
  */
-type Lines = { n: number; menuAt?: number; before: number; offset: number; rows: number; columns: number; site: string }
+type Lines = {
+  n: number
+  menuAt?: number
+  before: number
+  offset: number
+  rows: number
+  columns: number
+  site: string
+  /** Karte Info, die offen ist; sie steht an der Stelle des Menüs. */
+  info?: Info
+  /** Die Workspaces, deren Wurzeln das Menü der Workspaces tragen (nur im Abschnitt Workspaces). */
+  roots?: Workspace[]
+}
 
 /** Schlüssel eines Ordners im Baum eines Abschnitts: derselbe Ordner kann in Workspaces und Projekt stehen. */
 function siteKey(site: string, path: string): string {
@@ -236,8 +297,8 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
   const { Box, Button } = el
   const isOpen = !!t.open[path]
   const id = siteKey(ln.site, path)
-  if (t.menu === id) ln.menuAt = ln.n
   const line = ln.before + ln.n
+  markMenu(id, t, ln)
   ln.n++
   return (
     <Box key={scopeOf('row', id)} flexDirection="row" width="100%">
@@ -245,17 +306,25 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
         {isOpen ? TREE_OPEN : TREE_CLOSED}
         {label}
       </Button>
-      <Box
-        position="absolute"
-        right={0}
-        top={0}
-        {...(t.menu === id ? {} : { display: 'none', hover: { display: 'flex' } })}
-      >
-        <Button key={`menu:${id}`} plain dimColor onPress={() => toggleMenu($, id)}>
-          ⋯
-        </Button>
-      </Box>
+      {menuDots($, el, id, t)}
       {tip ? tipCard(el, tip, line, ln.offset) : ''}
+    </Box>
+  )
+}
+
+/** Merkt sich die Zeile, an der das Menü oder die Karte Info steht. */
+function markMenu(id: string, t: Tree, ln: Lines): void {
+  if (t.menu === id || (t.menu === undefined && ln.info?.id === id && ln.roots !== undefined)) ln.menuAt = ln.n
+}
+
+/** ⋯ am rechten Rand einer Zeile: beim Hovern sichtbar, bei offenem Menü immer. */
+function menuDots($: any, el: any, id: string, t: Tree): any {
+  const { Box, Button } = el
+  return (
+    <Box position="absolute" right={0} top={0} {...(t.menu === id ? {} : { display: 'none', hover: { display: 'flex' } })}>
+      <Button key={`menu:${id}`} plain dimColor onPress={() => toggleMenu($, id)}>
+        ⋯
+      </Button>
     </Box>
   )
 }
@@ -265,12 +334,51 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
  * Zeilen liegt: was später gezeichnet wird, liegt oben.
  */
 function menuCard($: any, el: any, t: Tree, ln: Lines): any {
-  const { Box, Button } = el
-  if (t.menu === undefined || ln.menuAt === undefined) return ''
-  const path = ln.site ? t.menu.slice(ln.site.length + 1) : t.menu
-  // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter.
+  const { Box, Button, Text } = el
+  const cardId = t.menu ?? ln.info?.id
+  if (cardId === undefined || ln.menuAt === undefined) return ''
+  const path = ln.site ? cardId.slice(ln.site.length + 1) : cardId
+  const key = siteKey(ln.site, path)
+  const root = ln.roots?.find(w => w.root === path)
+  let entries: any[]
+  if (t.menu === undefined) {
+    // Karte Info: die erste Zeile (Pfad) wird vorn gekürzt, damit der Name sichtbar bleibt.
+    entries = (ln.info?.lines ?? []).map((text, i) => (
+      <Text key={`info-${i}`} dimColor={i > 0} wrap={i === 0 ? 'truncate-start' : 'truncate-end'}>
+        {text}
+      </Text>
+    ))
+  } else if (cardId === ADD_MENU) {
+    entries = [
+      <Button key="add-workspace" plain onPress={() => fillOrder($, ADD_TEXT)}>
+        Workspace hinzufügen
+      </Button>,
+    ]
+  } else {
+    entries = []
+    if (!root || root.state !== 'missing') {
+      entries.push(
+        <Button key={`start:${key}`} plain onPress={() => startSession($, path)}>
+          Session starten
+        </Button>,
+      )
+    }
+    if (root) {
+      entries.push(
+        <Button key={`info:${key}`} plain onPress={() => showInfo($, path)}>
+          Info
+        </Button>,
+        <Button key={`remove:${key}`} plain onPress={() => fillOrder($, removeText(path))}>
+          Aus der Liste nehmen
+        </Button>,
+      )
+    }
+  }
+  // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter;
+  // das Menü der Titelzeile (menuAt -1) immer darunter.
+  const height = entries.length + MENU_ROWS - 1
   const onScreen = ln.before + ln.menuAt - ln.offset
-  const top = onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - MENU_ROWS) : ln.menuAt + 1
+  const top = ln.menuAt >= 0 && onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - height) : ln.menuAt + 1
   // Unsichtbare Fläche über dem ganzen Baum, unter der Karte: ein Klick daneben schließt das Menü.
   // Geschützte Leerzeichen sind schmaler als eine Spalte: reichlich füllen, der Rest wird abgeschnitten.
   const blank = '\u00a0'.repeat(Math.max(1, ln.columns) * 4)
@@ -294,10 +402,9 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
       borderStyle="round"
       borderColor={MENU_BORDER}
       backgroundColor={MENU_BG}
+      {...(t.menu === undefined ? { left: 0 } : {})}
     >
-      <Button key={`start:${siteKey(ln.site, path)}`} plain onPress={() => startSession($, path)}>
-        Session starten
-      </Button>
+      {entries}
     </Box>,
   ]
 }
@@ -493,6 +600,9 @@ function levelRows($: any, el: any, path: string, t: Tree, ln: Lines): any[] {
 function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[] {
   const { Box, Text } = el
   const rows: any[] = []
+  ln.roots = b.workspaces
+  // Das Menü der Titelzeile steht über der ersten Zeile des Abschnitts.
+  if (t.menu === ADD_MENU) ln.menuAt = -1
   if (b.workspacesError || !b.isSearched || b.workspaces.length === 0) ln.n++
   if (b.workspacesError) rows.push(<Text dimColor>⚠ {b.workspacesError}</Text>)
   else if (!b.isSearched) rows.push(<Text dimColor>noch nicht gesucht</Text>)
@@ -508,13 +618,16 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[]
         {stateHint ? ` · ${stateHint}` : ''}
       </Text>
     )
-    // Ein fehlender Workspace ist nicht aufklappbar, sein Baum wird nicht gelesen (F73).
+    // Ein fehlender Workspace ist nicht aufklappbar, sein Baum wird nicht gelesen (F73); ⋯ hat er doch.
     if (w.state === 'missing') {
+      const id = siteKey(ln.site, w.root)
       const line = ln.before + ln.n
+      markMenu(id, t, ln)
       ln.n++
       rows.push(
-        <Box key={scopeOf('row', siteKey(ln.site, w.root))} flexDirection="row" width="100%" paddingLeft={2}>
+        <Box key={scopeOf('row', id)} flexDirection="row" width="100%" paddingLeft={2}>
           {label}
+          {menuDots($, el, id, t)}
           {tipCard(el, tip, line, ln.offset)}
         </Box>,
       )
@@ -822,10 +935,22 @@ export const register: Register = on => {
       }
       await update($, monitor, x => ({ ...x, last: turn, total: addTokens(x.total, turn), turns: x.turns + 1 }))
     }
-    // Nur am Ende eines Zuges der Hauptschleife, ohne Suche nach Workspaces.
-    if (e.agentId === undefined) $.clock.after(0, () => void schedule($, false))
+    // Nur am Ende eines Zuges der Hauptschleife, ohne Suche nach Workspaces; mit Suche, wenn der Zug
+    // die Workspace-Liste geändert hat (Spec 02, Menüs der Workspaces).
+    if (e.agentId === undefined) {
+      const search = searchAtTurnEnd
+      searchAtTurnEnd = false
+      $.clock.after(0, () => void schedule($, search))
+    }
     return done
   })
+
+  // Die Mod liest nur mit: ändert ein Bash-Aufruf die Workspace-Liste, sammelt sie am Zugende mit Suche.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (ran.deny === undefined && CHANGES_LIST.test(e.command)) searchAtTurnEnd = true
+    return ran
+  }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'Pane', requestId: VIEW_PANE }, async ($, e, next) => {
     if (e.surface !== 'desktop') return next(e)
@@ -856,6 +981,7 @@ export const register: Register = on => {
     const t = await read($, tree)
     const closed = await read($, groups)
     const usage = await read($, monitor)
+    const card = await read($, info)
     // Inhalte zuerst, damit die Zeilen über dem Baum gezählt sind (Lage des Menüs).
     const scroll = (e.props as any)?.scroll ?? {}
     let before = 1
@@ -863,7 +989,7 @@ export const register: Register = on => {
     for (const { id } of ORDER) {
       before += 2 // Abstand und Titelzeile
       if (!open[id]) continue
-      const view = { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60, monitor: usage }
+      const view = { before, offset: scroll.offset ?? 0, rows: scroll.bodyRows ?? 40, columns: (e.props as any)?.bodyColumns ?? 60, monitor: usage, info: card }
       const ln: Lines = { n: 0, site: '', ...view }
       const rows = sectionBody($, el, id, b, t, closed, view, ln)
       // Die Bäume zählen ihre Zeilen selbst; die anderen Abschnitte zeichnen eine Zeile je Eintrag.
@@ -895,9 +1021,18 @@ export const register: Register = on => {
                   <Text size="heading" weight="semibold">{title}</Text>
                   {n === undefined ? '' : <Text size="heading" dimColor> ({n})</Text>}
                 </Button>
-                <Button key={`chevron-${id}`} plain dimColor onPress={() => toggle($, id)}>
-                  <Text>{(open[id] ? TREE_OPEN : TREE_CLOSED).trim()}</Text>
-                </Button>
+                <Box flexDirection="row" gap={1}>
+                  {id === 'workspaces' ? (
+                    <Button key={`menu:${ADD_MENU}`} plain dimColor onPress={() => toggleAddMenu($)}>
+                      ⋯
+                    </Button>
+                  ) : (
+                    ''
+                  )}
+                  <Button key={`chevron-${id}`} plain dimColor onPress={() => toggle($, id)}>
+                    <Text>{(open[id] ? TREE_OPEN : TREE_CLOSED).trim()}</Text>
+                  </Button>
+                </Box>
               </Box>
               {open[id] && (
                 <Box flexDirection="column" paddingLeft={2}>

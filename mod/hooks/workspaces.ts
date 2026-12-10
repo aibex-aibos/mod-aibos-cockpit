@@ -65,3 +65,57 @@ export async function findHubs(run: RunAibos): Promise<{ hubs: Hub[]; error?: st
   const { items, error } = await readList(run, ['--hubs', '--json'], hubOf)
   return error ? { hubs: [], error } : { hubs: items }
 }
+
+// Info zu einem Workspace (Spec 02, Menüs der Workspaces; Memo 54, F88, F89).
+
+const KIND_NAMES: { [kind: string]: string } = { cloud: 'Cloud-Drive', lokal: 'lokal', aibos: 'AIBOS-Drive', netz: 'Netz-Drive' }
+const SERVICES: { [head: string]: string } = { GoogleDrive: 'Google Drive', OneDrive: 'OneDrive', Dropbox: 'Dropbox', Box: 'Box' }
+
+/** Cloud-Dienst aus dem Pfad: `…/Library/CloudStorage/GoogleDrive-<konto>/…` wird „Google Drive (<konto>)“. */
+export function cloudService(path: string, home: string): string | undefined {
+  const dir = /\/Library\/CloudStorage\/([^/]+)/.exec(path)?.[1]
+  if (dir) {
+    const dash = dir.indexOf('-')
+    const head = dash < 0 ? dir : dir.slice(0, dash)
+    const rest = dash < 0 ? '' : dir.slice(dash + 1)
+    const name = SERVICES[head] ?? head
+    return rest ? `${name} (${rest})` : name
+  }
+  if (path.includes('/Library/Mobile Documents/')) return 'iCloud Drive'
+  if (home && (path === `${home}/Dropbox` || path.startsWith(`${home}/Dropbox/`))) return 'Dropbox'
+  return undefined
+}
+
+/** URL von `origin` aus dem Text einer `.git/config`. */
+export function originUrl(config: string): string | undefined {
+  let isOrigin = false
+  for (const raw of config.split('\n')) {
+    const line = raw.trim()
+    if (line.startsWith('[')) {
+      isOrigin = /^\[remote\s+"origin"\]$/.test(line)
+      continue
+    }
+    const url = isOrigin ? /^url\s*=\s*(.+)$/.exec(line)?.[1] : undefined
+    if (url) return url.trim()
+  }
+  return undefined
+}
+
+/** Zeile zum Remote: bei GitHub `GitHub: github.com/<owner>/<repo>`, sonst `Remote: <url>` ohne Anmeldedaten. */
+export function remoteLine(url: string): string {
+  const m = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/git@|git@)github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url)
+  return m ? `GitHub: github.com/${m[1]}/${m[2]}` : `Remote: ${url.replace(/\/\/[^@/]+@/, '//')}`
+}
+
+/** Zeilen der Karte Info: Pfad, Art (bei Cloud mit Dienst), Version mit Stand, Remote aus `.git/config`. */
+export function infoLines(w: Workspace, home: string, gitConfig: string | null, stateHint?: string): string[] {
+  const service = w.kind === 'cloud' ? cloudService(w.root, home) : undefined
+  const lines = [
+    `Pfad: ${w.root}`,
+    `Art: ${KIND_NAMES[w.kind] ?? w.kind}${service ? ` · ${service}` : ''}`,
+    `Version: ${w.version ? `AIBOS ${w.version}` : 'ohne Version'}${stateHint ? ` · ${stateHint}` : ''}`,
+  ]
+  const url = gitConfig === null ? undefined : originUrl(gitConfig)
+  if (url) lines.push(remoteLine(url))
+  return lines
+}

@@ -7,10 +7,10 @@ Eine Mod für Claude Code als Paket von AIbex AIBOS. Sie zeigt in der Desktop-Ap
 - 🌐 **Hubs:** die wirksame Hub-Liste von AIBOS (`aibos --hubs --json`); Herkunft und URL beim Überfahren, ein verdeckter Hub gedimmt.
 - 📊 **Monitor:** Tokens und Kosten des letzten Zugs und der Session, dazu der Kontext.
 - ▶️ **Kommando:** „Seiten-Chat“ trägt `/btw ` ins Eingabefeld ein; die Frage tippst und schickst du selbst ab.
-- 🏵️ **Workspaces:** die Workspace-Liste von AIBOS (`aibos --workspaces --json`) als Bäume, bei Bedarf aufgeklappt; rechts am Namen die Art (☁️ Cloud, 💻 lokal, ⚜️ Git-Repo, 📡 Netz), Version und Pfad beim Überfahren; ein fehlender oder nicht gebundener Workspace steht gedimmt.
+- 🏵️ **Workspaces:** die Workspace-Liste von AIBOS (`aibos --workspaces --json`) als Bäume, bei Bedarf aufgeklappt; rechts am Namen die Art (☁️ Cloud, 💻 lokal, ⚜️ Git-Repo, 📡 Netz), Version und Pfad beim Überfahren; ein fehlender oder nicht gebundener Workspace steht gedimmt. ⋯ an der Titelzeile bietet „Workspace hinzufügen“, ⋯ an einem Workspace „Session starten“, „Info“ (Pfad, Art mit Cloud-Dienst, Version, GitHub-Ort) und „Aus der Liste nehmen“; Hinzufügen und Wegnehmen schreiben nur einen Auftrag ins Eingabefeld.
 - 🗂️ **Projekt:** der Baum des Projekts der Session.
 
-Workspaces und Hubs sammelt die Mod beim Start der Session und mit ↻; die Workspace-Liste bearbeitest du mit `aibos --workspaces` (etwa `--scan`).
+Workspaces und Hubs sammelt die Mod beim Start der Session, mit ↻ und am Ende eines Zuges, der die Workspace-Liste mit `aibos --workspaces` geändert hat; suchen kannst du mit `aibos --workspaces --scan`.
 
 Das Cockpit liest nur, ruft das Modell nie auf und bringt nichts in den Kontext: Die Anzeige kostet keine Tokens. `/cockpit` öffnet die Leiste und gibt eine kurze Zusammenfassung als Text aus.
 
