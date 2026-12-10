@@ -13,4 +13,4 @@ Umsetzungsplan: Konzept-Repo MMC-Cockpit, Memo 48, freigegeben in Memo 49.
 | 7 | README und Prüfung | ☑ | README für 0.2 (sieben Abschnitte, AIBOS ab v0.8); `anja-pruefen` gegen Spec 06 v0.8 und Spec 02: Befund B80 (Sammeln las aufgeklappte Ordner unter einem fehlenden Workspace) behoben, sonst ohne Befund; 47 Tests grün, `validate` ohne Fehler (Memo 53) |
 | 8 | Release-Kandidat | ☑ | `version: 0.2.0-rc1` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc1` annotiert mit Verweis auf Memo 48 |
 | 9 | Menüs der Workspaces | ☑ | Nachtrag Memo 54 (F86–F89): ⋯ an der Titelzeile mit „Workspace hinzufügen“, ⋯ an jeder Wurzel mit „Session starten“ (nicht bei `missing`), „Info“, „Aus der Liste nehmen“; Aufträge nur ins Eingabefeld; Karte Info mit Pfad, Art und Cloud-Dienst, Version, GitHub-Ort aus `.git/config`; Sammeln mit Suche nach einem Bash-Aufruf von `aibos --workspaces add/remove/--scan/--prune`; README nachgeführt; 55 Tests grün, `validate` ohne Fehler |
-| 10 | Release-Kandidat `v0.2.0-rc2` | ☐ | |
+| 10 | Release-Kandidat `v0.2.0-rc2` | ☑ | `version: 0.2.0-rc2` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc2` annotiert mit Verweis auf Memos 48 und 54 |
