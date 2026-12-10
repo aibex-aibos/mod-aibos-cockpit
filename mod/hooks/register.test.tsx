@@ -264,6 +264,32 @@ test('Workspaces: Zeichen der Art, Zustände gedimmt, fehlender nicht aufklappba
   }
 })
 
+test('Workspaces: fehlt ein aufgeklappter Workspace später, liest ↻ nichts mehr darunter (F73, B80)', async ($, on) => {
+  const before = JSON_OUT['--workspaces --json']
+  const ws = (state: string) => JSON.stringify([
+    { path: '/v', name: 'v', version: '0.8.0', kind: 'lokal', state: 'ok' },
+    { path: '/v/lose', name: 'lose', version: '0.8.0', kind: 'lokal', state },
+  ])
+  JSON_OUT['--workspaces --json'] = ws('ok')
+  try {
+    const { calls, clock } = await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'chevron-workspaces' })
+    await ui.press({ key: 'dir:/v/lose' })
+    await clock.settle()
+    expect(calls).toContain('list /v/lose')
+    JSON_OUT['--workspaces --json'] = ws('missing')
+    calls.length = 0
+    await ui.press({ key: 'refresh' })
+    await clock.settle()
+    expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
+    expect(calls.filter(c => c.startsWith('list /v/lose'))).toEqual([])
+    await ui.unmount()
+  } finally {
+    JSON_OUT['--workspaces --json'] = before ?? ''
+  }
+})
+
 test('Workspaces: leere Liste zeigt den Hinweis auf --scan (F71)', async ($, on) => {
   const before = JSON_OUT['--workspaces --json']
   JSON_OUT['--workspaces --json'] = '[]'

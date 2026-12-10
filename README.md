@@ -1,19 +1,22 @@
 # mod-aibos-cockpit
 
-Eine Mod für Claude Code als Paket von AIbex AIBOS. Sie zeigt in der Desktop-App eine Seitenleiste **AIBOS Cockpit** mit sechs klappbaren Abschnitten:
+Eine Mod für Claude Code als Paket von AIbex AIBOS. Sie zeigt in der Desktop-App eine Seitenleiste **AIBOS Cockpit** mit sieben klappbaren Abschnitten:
 
-- 🧩 **Bausteine:** der Assistent der Session und die geholten Pakete, nach Art gruppiert.
+- 🧩 **Toolkit:** der Assistent der Session und die geholten Pakete, nach Art gruppiert.
 - ⚙️ **Einstellungen:** die `.aibos/config.yaml` der Kette, nur zur Anzeige.
-- 🌐 **Hubs:** die Hub-Liste von AIBOS mit Herkunft.
+- 🌐 **Hubs:** die wirksame Hub-Liste von AIBOS (`aibos --hubs --json`); Herkunft und URL beim Überfahren, ein verdeckter Hub gedimmt.
 - 📊 **Monitor:** Tokens und Kosten des letzten Zugs und der Session, dazu der Kontext.
-- 🏵️ **Workspaces:** die Workspaces des Rechners als Bäume, bei Bedarf aufgeklappt.
+- ▶️ **Kommando:** „Seiten-Chat“ trägt `/btw ` ins Eingabefeld ein; die Frage tippst und schickst du selbst ab.
+- 🏵️ **Workspaces:** die Workspace-Liste von AIBOS (`aibos --workspaces --json`) als Bäume, bei Bedarf aufgeklappt; rechts am Namen die Art (☁️ Cloud, 💻 lokal, ⚜️ Git-Repo, 📡 Netz), Version und Pfad beim Überfahren; ein fehlender oder nicht gebundener Workspace steht gedimmt.
 - 🗂️ **Projekt:** der Baum des Projekts der Session.
+
+Workspaces und Hubs sammelt die Mod beim Start der Session und mit ↻; die Workspace-Liste bearbeitest du mit `aibos --workspaces` (etwa `--scan`).
 
 Das Cockpit liest nur, ruft das Modell nie auf und bringt nichts in den Kontext: Die Anzeige kostet keine Tokens. `/cockpit` öffnet die Leiste und gibt eine kurze Zusammenfassung als Text aus.
 
 ## Voraussetzung
 
-AIBOS ab v0.7.1, ein gebundener Vault und Claude Code mit der CLI `claude` im `PATH`. Die Leiste erscheint nur in der Desktop-App von Claude Code.
+AIBOS ab v0.8, ein gebundener Vault und Claude Code mit der CLI `claude` im `PATH`. Die Leiste erscheint nur in der Desktop-App von Claude Code.
 
 ## Installieren
 

@@ -170,7 +170,10 @@ async function collect($: any, search: boolean): Promise<void> {
   if (project && before.project !== project) await update($, tree, t => ({ ...t, open: { ...t.open, [project]: true } }))
   // Die aufgeklappten Ebenen des Baums neu lesen (Spec 01, Sammeln und Blaupause).
   const t = await read($, tree)
-  await Promise.all(Object.keys(t.open).map(path => loadLevel($, path)))
+  // Nichts unter einem fehlenden Workspace (F73, B80).
+  const missing = (next.workspaces ?? before.workspaces).filter(w => w.state === 'missing').map(w => w.root)
+  const isUnderMissing = (path: string) => missing.some(root => path === root || path.startsWith(`${root}/`))
+  await Promise.all(Object.keys(t.open).filter(path => !isUnderMissing(path)).map(path => loadLevel($, path)))
   const collectedAt: number = await $.clock.now()
   await update($, blueprint, b => ({ ...b, ...next, isCollecting: false, collectedAt }))
 }
