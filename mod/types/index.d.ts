@@ -1,6 +1,6 @@
 // Typvertrag der Mod aibos-cockpit: die Blaupause in $.state (Spec 01, Sammeln und Blaupause).
 
-export type CockpitSection = 'hubs' | 'bausteine' | 'einstellungen' | 'workspaces' | 'projekt' | 'monitor'
+export type CockpitSection = 'toolkit' | 'einstellungen' | 'hubs' | 'monitor' | 'kommando' | 'workspaces' | 'projekt'
 
 export type Yaml = string | number | boolean | null | Yaml[] | { [key: string]: Yaml }
 
@@ -91,7 +91,7 @@ export type Viewer = {
   isReading: boolean
 }
 
-/** Zugeklappte Gruppen der Bausteine (Assistenten, Skills, …), je Titel; ohne Eintrag aufgeklappt. */
+/** Zugeklappte Gruppen des Toolkits (Assistenten, Skills, …), je Titel; ohne Eintrag aufgeklappt. */
 export type ClosedGroups = { [title: string]: boolean }
 
 /** Tokens eines Zuges: Input ohne Cache, aus dem Cache gelesen, in den Cache geschrieben, Output. */

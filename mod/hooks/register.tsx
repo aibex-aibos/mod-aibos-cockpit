@@ -6,9 +6,9 @@ import { readData, type ReadText } from './data'
 import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
 import { findHubs, findWorkspaces, type RunAibos } from './workspaces'
 
-// AIBOS Cockpit (mod-aibos-cockpit 0.1.0), Spezifikation: MMC-Cockpit, @Spec/01.
-// Schritt 4: Blaupause in $.state und Sammeln. Schritt 5: Leiste. Schritt 6: Baum. Gesammelt wird nie im Zeichnen und nie
-// im Session-Start selbst, sondern danach über $.clock.after (Spec 01, Sammeln und Blaupause).
+// AIBOS Cockpit (mod-aibos-cockpit 0.2.0), Spezifikation: MMC-Cockpit, @Spec/02 mit @Spec/01.
+// Blaupause in $.state, Sammeln, Leiste, Baum. Gesammelt wird nie im Zeichnen und nie im Session-Start
+// selbst, sondern danach über $.clock.after (Spec 01 und 02, Sammeln und Blaupause).
 
 const EMPTY: Blueprint = { hubs: [], workspaces: [], isSearched: false, isCollecting: false }
 
@@ -17,10 +17,18 @@ export const blueprint = atom({ plugin: 'aibos-cockpit', key: 'blueprint' } as c
   shape: 'blueprint-2',
 })
 
-// Beim Start sind alle Abschnitte aufgeklappt außer Workspaces (F7).
-const OPEN_AT_START: OpenSections = { hubs: true, bausteine: true, einstellungen: true, workspaces: false, projekt: true, monitor: true }
+// Beim Start sind alle Abschnitte aufgeklappt außer Kommando und Workspaces (Spec 02, Leiste).
+const OPEN_AT_START: OpenSections = {
+  toolkit: true,
+  einstellungen: true,
+  hubs: true,
+  monitor: true,
+  kommando: false,
+  workspaces: false,
+  projekt: true,
+}
 export const sections = atom({ plugin: 'aibos-cockpit', key: 'sections' } as const, OPEN_AT_START, {
-  shape: 'sections-4',
+  shape: 'sections-5',
 })
 
 // Baum der Workspaces: aufgeklappte Ordner und ihre zuletzt gelesenen Ebenen (Spec 01, Baum).
@@ -40,6 +48,10 @@ const TREE_CLOSED = '⏵\uFE0E '
 const TREE_OPEN = '⏷\uFE0E '
 // Ein Workspace trägt dasselbe Symbol wie der Abschnitt Workspaces.
 const ICON_WORKSPACE = '🏵️'
+// Zeichen der Art rechts am Namen eines Workspace (Spec 02, Leiste; Memo 39).
+const KIND_SIGNS: { [kind: string]: string } = { cloud: '☁️', lokal: '💻', aibos: '⚜️', netz: '📡' }
+// Hinweis je Stand außer ok; ein fehlender Workspace lässt sich nicht aufklappen (F73).
+const STATE_HINTS: { [state: string]: string } = { missing: 'fehlt', unbound: 'nicht gebunden' }
 const ICON_HOME = '🏠'
 
 // Ansicht einer Datei aus dem Baum, nur lesend, in einem eigenen Pane.
@@ -47,7 +59,7 @@ const NO_VIEW: Viewer = { isCut: false, isReading: false }
 export const viewer = atom({ plugin: 'aibos-cockpit', key: 'viewer' } as const, NO_VIEW, { shape: 'viewer-1' })
 export const VIEW_PANE = 'aibos-cockpit-file'
 
-// Gruppen der Bausteine: zugeklappte merkt sich die Session; neue Gruppen sind aufgeklappt.
+// Gruppen des Toolkits: zugeklappte merkt sich die Session; neue Gruppen sind aufgeklappt.
 const NO_GROUPS: ClosedGroups = {}
 export const groups = atom({ plugin: 'aibos-cockpit', key: 'groups' } as const, NO_GROUPS, { shape: 'groups-1' })
 
@@ -75,7 +87,7 @@ export function dollars(usd: number): string {
   return `$${usd.toFixed(usd > 0 && usd < 0.01 ? 4 : 2)}`
 }
 
-/** Klappt eine Gruppe der Bausteine auf oder zu. */
+/** Klappt eine Gruppe des Toolkits auf oder zu. */
 async function toggleGroup($: any, title: string): Promise<void> {
   await closeMenu($)
   await update($, groups, g => ({ ...g, [title]: !g[title] }))
@@ -84,10 +96,11 @@ async function toggleGroup($: any, title: string): Promise<void> {
 export const PANE = 'aibos-cockpit'
 const TITLE = 'AIBOS Cockpit'
 const ORDER: { id: CockpitSection; title: string; icon: string }[] = [
-  { id: 'bausteine', title: 'Bausteine', icon: '🧩' },
+  { id: 'toolkit', title: 'Toolkit', icon: '🧩' },
   { id: 'einstellungen', title: 'Einstellungen', icon: '⚙️' },
   { id: 'hubs', title: 'Hubs', icon: '🌐' },
   { id: 'monitor', title: 'Monitor', icon: '📊' },
+  { id: 'kommando', title: 'Kommando', icon: '▶️' },
   { id: 'workspaces', title: 'Workspaces', icon: '🏵️' },
   { id: 'projekt', title: 'Projekt', icon: '🗂️' },
 ]
@@ -192,6 +205,12 @@ async function startSession($: any, path: string): Promise<void> {
   await $.prompt.fill({ text: `Starte eine Session in ${path}` })
 }
 
+/** Eintrag „Seiten-Chat“: trägt `/btw ` ins Eingabefeld ein, abgeschickt wird von Hand (Spec 02, Kommando; Memo 50). */
+async function sideChat($: any): Promise<void> {
+  await closeMenu($)
+  await $.prompt.fill({ text: '/btw ' })
+}
+
 /**
  * Zählt die Zeilen des Baums beim Zeichnen; merkt sich die Zeile mit offenem Menü. `before` sind die
  * Zeilen des Panes über dem Baum, `offset` und `rows` das sichtbare Fenster (geschätzt, in Zeilen).
@@ -210,11 +229,12 @@ const TIP_ROWS = 3
 const ITEM_INDENT = 5
 
 /** Zeile eines Ordners: Klick klappt, beim Hovern erscheint ⋯ am rechten Rand. */
-function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines): any {
+function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines, tip?: string): any {
   const { Box, Button } = el
   const isOpen = !!t.open[path]
   const id = siteKey(ln.site, path)
   if (t.menu === id) ln.menuAt = ln.n
+  const line = ln.before + ln.n
   ln.n++
   return (
     <Box key={scopeOf('row', id)} flexDirection="row" width="100%">
@@ -232,6 +252,7 @@ function folderRow($: any, el: any, path: string, label: any, t: Tree, ln: Lines
           ⋯
         </Button>
       </Box>
+      {tip ? tipCard(el, tip, line, ln.offset) : ''}
     </Box>
   )
 }
@@ -347,7 +368,7 @@ function settingsIcon(origin: string, vaultRoot: string | undefined): string {
   return ICON_PROJECT
 }
 
-// Arten von Bausteinen nach dem Präfix des Paketnamens (Spec 06 von AIBOS, Namensschema).
+// Arten von Paketen im Toolkit nach dem Präfix des Paketnamens (Spec 06 von AIBOS, Namensschema).
 const KINDS: { prefix: string; title: string; icon: string }[] = [
   { prefix: 'assistant-', title: 'Assistenten', icon: '👤' },
   { prefix: 'skill-', title: 'Skills', icon: '🛠️' },
@@ -360,7 +381,7 @@ const KINDS: { prefix: string; title: string; icon: string }[] = [
 ]
 const ICON_OTHER = '📎'
 
-/** Symbol einer Gruppe unter Bausteine. */
+/** Symbol einer Gruppe unter Toolkit. */
 function groupIcon(title: string): string {
   return KINDS.find(k => k.title === title)?.icon ?? ICON_OTHER
 }
@@ -388,7 +409,7 @@ function groupPackages(packages: Package[], assistant: string | undefined): { ti
 }
 
 /**
- * Schwebende Karte mit dem Detail eines Bausteins, als Kind seiner Zeile: sichtbar nur beim Drüberfahren.
+ * Schwebende Karte mit dem Detail eines Eintrags (Paket, Hub, Workspace), als Kind seiner Zeile: sichtbar nur beim Drüberfahren.
  * Über der Zeile, wie das Kontextmenü in der unteren Fensterhälfte; die Zeilen darüber sind früher
  * gezeichnet, die Karte liegt also über ihnen. Nur wenn darüber im Fenster kein Platz ist, darunter.
  */
@@ -472,15 +493,32 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[]
   if (b.workspacesError || !b.isSearched || b.workspaces.length === 0) ln.n++
   if (b.workspacesError) rows.push(<Text dimColor>⚠ {b.workspacesError}</Text>)
   else if (!b.isSearched) rows.push(<Text dimColor>noch nicht gesucht</Text>)
-  else if (b.workspaces.length === 0) rows.push(<Text dimColor>keine Workspaces gefunden</Text>)
+  else if (b.workspaces.length === 0) rows.push(<Text dimColor>Keine Workspaces in der Liste. Suchen mit: aibos --workspaces --scan</Text>)
   for (const w of b.workspaces) {
-    const isOpen = !!t.open[w.root]
+    const sign = KIND_SIGNS[w.kind]
+    const stateHint = STATE_HINTS[w.state]
+    const tip = [w.version ? `AIBOS ${w.version}` : 'ohne Version', w.root].join(' · ')
     const label = (
-      <Text>
-        {ICON_WORKSPACE} {w.name} <Text dimColor>{w.root}</Text>
+      <Text dimColor={stateHint !== undefined}>
+        {ICON_WORKSPACE} {w.name}
+        {sign ? ` ${sign}` : ''}
+        {stateHint ? ` · ${stateHint}` : ''}
       </Text>
     )
-    rows.push(folderRow($, el, w.root, label, t, ln))
+    // Ein fehlender Workspace ist nicht aufklappbar, sein Baum wird nicht gelesen (F73).
+    if (w.state === 'missing') {
+      const line = ln.before + ln.n
+      ln.n++
+      rows.push(
+        <Box key={scopeOf('row', siteKey(ln.site, w.root))} flexDirection="row" width="100%" paddingLeft={2}>
+          {label}
+          {tipCard(el, tip, line, ln.offset)}
+        </Box>,
+      )
+      continue
+    }
+    const isOpen = !!t.open[w.root]
+    rows.push(folderRow($, el, w.root, label, t, ln, tip))
     if (isOpen) {
       rows.push(
         <Box flexDirection="column" paddingLeft={2}>
@@ -502,7 +540,7 @@ export function short(n: number): string {
 
 /**
  * Abschnitt Monitor in Kurzform: je Zeile Input / Output / Kosten (Memo 26). Überfahren einer Zeile
- * zeigt die Einzelheiten als schwebende Karte wie bei den Bausteinen. Nur Anzeige.
+ * zeigt die Einzelheiten als schwebende Karte wie im Toolkit. Nur Anzeige.
  */
 function monitorRows(el: any, x: Monitor | undefined, view: { before: number; offset: number }): any[] {
   const { Box, Text } = el
@@ -596,19 +634,32 @@ function sectionBody(
     ]
   }
   if (id === 'monitor') return monitorRows(el, view?.monitor, { before: view?.before ?? 0, offset: view?.offset ?? 0 })
+  if (id === 'kommando') {
+    return [
+      <Button key="side-chat" plain onPress={() => sideChat($)}>
+        Seiten-Chat
+      </Button>,
+    ]
+  }
   if (id === 'hubs') {
     if (!b.isSearched) return [<Text dimColor>noch nicht gesammelt</Text>]
-    const rows: any[] = b.hubs.map(hub => (
-      <Box flexDirection="row" gap={1}>
-        <Link href={hub.url}>{hub.name}</Link>
-        <Text dimColor>{hub.origin}</Text>
-      </Box>
-    ))
+    const rows: any[] = []
+    for (const hub of b.hubs) {
+      // Überfahren zeigt Herkunft und URL; ein verdeckter Hub steht gedimmt (Spec 02, Leiste; F69).
+      const at = (view?.before ?? 0) + rows.length
+      rows.push(
+        <Box key={scopeOf('hub', `${hub.origin}/${hub.name}/${hub.url}`)} flexDirection="row" width="100%" gap={1}>
+          <Link href={hub.url}>{hub.shadowed ? <Text dimColor>{hub.name}</Text> : hub.name}</Link>
+          {hub.shadowed ? <Text dimColor>verdeckt</Text> : ''}
+          {tipCard(el, `${hub.origin} · ${hub.url}`, at, view?.offset ?? 0)}
+        </Box>,
+      )
+    }
     if (b.hubsError) rows.push(hint(b.hubsError))
     return rows
   }
   if (!d) return [<Text dimColor>noch nicht gesammelt</Text>]
-  if (id === 'bausteine') {
+  if (id === 'toolkit') {
     const rows: any[] = []
     for (const group of groupPackages(d.packages, d.assistant)) {
       const isOpen = !closed[group.title]
@@ -634,13 +685,13 @@ function sectionBody(
         )
       }
     }
-    if (rows.length === 0) rows.push(<Text dimColor>keine Bausteine</Text>)
+    if (rows.length === 0) rows.push(<Text dimColor>keine Pakete</Text>)
     if (d.packagesError) rows.push(hint(d.packagesError))
     return rows
   }
   const rows: any[] = []
   for (const g of d.settings) {
-    // Klappbar wie die Gruppen der Bausteine; der Schlüssel trennt sie von deren Titeln.
+    // Klappbar wie die Gruppen des Toolkits; der Schlüssel trennt sie von deren Titeln.
     const group = `settings:${g.origin}`
     const isOpen = !closed[group]
     rows.push(
@@ -676,9 +727,9 @@ async function toggle($: any, id: CockpitSection): Promise<void> {
 function countOf(id: CockpitSection, b: Blueprint): number | undefined {
   const d = b.data
   if (id === 'workspaces' || id === 'hubs') return b.isSearched ? (id === 'hubs' ? b.hubs : b.workspaces).length : undefined
-  if (id === 'projekt' || id === 'monitor') return undefined
+  if (id === 'projekt' || id === 'monitor' || id === 'kommando') return undefined
   if (!d) return undefined
-  if (id === 'bausteine') return groupPackages(d.packages, d.assistant).reduce((n, g) => n + g.items.length, 0)
+  if (id === 'toolkit') return groupPackages(d.packages, d.assistant).reduce((n, g) => n + g.items.length, 0)
   return d.settings.length
 }
 

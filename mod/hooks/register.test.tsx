@@ -158,17 +158,25 @@ async function started($: any, on: any) {
   return w
 }
 
-test('Leiste: Abschnitte Bausteine, Einstellungen, Hubs, Workspaces (Memo 25), Workspaces zugeklappt', async ($, on) => {
+test('Leiste: Reihenfolge nach Spec 02, Kommando und Workspaces zugeklappt', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   const titles: string[] = []
   const chevrons: string[] = []
-  for (const id of ['bausteine', 'einstellungen', 'hubs', 'workspaces']) {
+  for (const id of ['toolkit', 'einstellungen', 'hubs', 'monitor', 'kommando', 'workspaces', 'projekt']) {
     titles.push(String((await ui.find({ key: `toggle-${id}` }))?.text ?? ''))
     chevrons.push(String((await ui.find({ key: `chevron-${id}` }))?.text ?? ''))
   }
-  expect(titles).toEqual(['🧩 Bausteine (2)', '⚙️ Einstellungen (2)', '🌐 Hubs (1)', '🏵️ Workspaces (1)'])
-  expect(chevrons).toEqual(['⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏵\uFE0E'])
+  expect(titles).toEqual([
+    '🧩 Toolkit (2)',
+    '⚙️ Einstellungen (2)',
+    '🌐 Hubs (1)',
+    '📊 Monitor',
+    '▶️ Kommando',
+    '🏵️ Workspaces (1)',
+    '🗂️ Projekt',
+  ])
+  expect(chevrons).toEqual(['⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏷\uFE0E', '⏵\uFE0E', '⏵\uFE0E', '⏷\uFE0E'])
   expect(String((await ui.find({ key: 'group-Skills' }))?.text)).toBe('⏷\uFE0E 🛠️ Skills (1)')
   expect(await ui.find({ type: 'Text', text: /^memo 6\.1\.0$/ })).toBeTruthy()
   expect(String((await ui.find({ key: 'group-Assistenten' }))?.text)).toBe('⏷\uFE0E 👤 Assistenten (1)')
@@ -210,6 +218,83 @@ test('Leiste: Hinweis im Abschnitt, die anderen bleiben (F5)', async ($, on) => 
     await ui.unmount()
   } finally {
     FILES['/v/.aibos/lock.yaml'] = 'schema: 1\npackages:\n  skill-memo:\n    version: 6.1.0\n    hub: aibex-aibos\n'
+  }
+})
+
+test('Kommando: Seiten-Chat trägt /btw ins Eingabefeld ein, ohne abzuschicken (Memo 50)', async ($, on) => {
+  const { calls } = await started($, on)
+  calls.length = 0
+  const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+  expect(await ui.find({ key: 'side-chat' })).toBeFalsy()
+  await ui.press({ key: 'toggle-kommando' })
+  expect(String((await ui.find({ key: 'side-chat' }))?.text)).toBe('Seiten-Chat')
+  await ui.press({ key: 'side-chat' })
+  expect(calls).toEqual(['fill /btw '])
+  await ui.unmount()
+})
+
+test('Workspaces: Zeichen der Art, Zustände gedimmt, fehlender nicht aufklappbar, Karte mit Version und Pfad', async ($, on) => {
+  const before = JSON_OUT['--workspaces --json']
+  JSON_OUT['--workspaces --json'] = JSON.stringify([
+    { path: '/v', name: 'v', version: '0.8.0', kind: 'aibos', state: 'ok' },
+    { path: '/c', name: '§Cloud', version: '0.7.3', kind: 'cloud', state: 'ok' },
+    { path: '/n', name: '§Netz', version: '0.8.0', kind: 'netz', state: 'ok' },
+    { path: '/f', name: '§Fehlt', version: '0.8.0', kind: 'lokal', state: 'missing' },
+    { path: '/l', name: '§Lose', version: null, kind: 'lokal', state: 'unbound' },
+  ])
+  try {
+    const { calls } = await started($, on)
+    calls.length = 0
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'chevron-workspaces' })
+    expect(String((await ui.find({ key: 'toggle-workspaces' }))?.text)).toBe('🏵️ Workspaces (5)')
+    expect(String((await ui.find({ key: 'dir:/v' }))?.text)).toContain('v ⚜️')
+    expect(String((await ui.find({ key: 'dir:/c' }))?.text)).toContain('§Cloud ☁️')
+    expect(String((await ui.find({ key: 'dir:/n' }))?.text)).toContain('§Netz 📡')
+    expect(await ui.find({ key: 'dir:/f' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /§Fehlt 💻 · fehlt/ })).toBeTruthy()
+    expect(String((await ui.find({ key: 'dir:/l' }))?.text)).toContain('§Lose 💻 · nicht gebunden')
+    expect(await ui.find({ type: 'Text', text: /^AIBOS 0\.7\.3 · \/c$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^ohne Version · \/l$/ })).toBeTruthy()
+    await ui.press({ key: 'dir:/l' })
+    expect(calls).toEqual(['list /l'])
+    await ui.unmount()
+  } finally {
+    JSON_OUT['--workspaces --json'] = before ?? ''
+  }
+})
+
+test('Workspaces: leere Liste zeigt den Hinweis auf --scan (F71)', async ($, on) => {
+  const before = JSON_OUT['--workspaces --json']
+  JSON_OUT['--workspaces --json'] = '[]'
+  try {
+    await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    await ui.press({ key: 'chevron-workspaces' })
+    expect(await ui.find({ type: 'Text', text: 'Keine Workspaces in der Liste. Suchen mit: aibos --workspaces --scan' })).toBeTruthy()
+    await ui.unmount()
+  } finally {
+    JSON_OUT['--workspaces --json'] = before ?? ''
+  }
+})
+
+test('Hubs: Name als Link, verdeckter gedimmt, Karte mit Herkunft und URL (F69)', async ($, on) => {
+  const before = JSON_OUT['--hubs --json']
+  JSON_OUT['--hubs --json'] = JSON.stringify([
+    { name: 'aibex-aibos', url: 'https://github.com/aibex-aibos', origin: 'vault', shadowed: false },
+    { name: 'aibex-aibos', url: 'https://github.com/alt', origin: 'home', shadowed: true },
+  ])
+  try {
+    await started($, on)
+    const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
+    expect(String((await ui.find({ key: 'toggle-hubs' }))?.text)).toBe('🌐 Hubs (2)')
+    expect(await ui.find({ type: 'Link', text: 'aibex-aibos' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'verdeckt' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'vault · https://github.com/aibex-aibos' })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: 'home · https://github.com/alt' })).toBeTruthy()
+    await ui.unmount()
+  } finally {
+    JSON_OUT['--hubs --json'] = before ?? ''
   }
 })
 
@@ -357,7 +442,7 @@ test('Menü: Klick daneben (Fläche über dem Baum) schließt es', async ($, on)
   await ui.unmount()
 })
 
-test('Bausteine: Gruppen klappen einzeln', async ($, on) => {
+test('Toolkit: Gruppen klappen einzeln', async ($, on) => {
   await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   await ui.press({ key: 'group-Skills' })
