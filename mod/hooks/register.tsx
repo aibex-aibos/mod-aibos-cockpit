@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type { Blueprint, ClosedGroups, CockpitSection, Info, Monitor, OpenSections, Package, Tokens, Tree, TreeEntry, Viewer, Workspace } from '../types'
 import { readData, type ReadText } from './data'
 import { closing, projectOf, readLevel, VIEW_BYTES, viewText, type KindOf } from './tree'
-import { findHubs, findWorkspaces, infoLines, type RunAibos } from './workspaces'
+import { findHubs, findWorkspaces, infoLines, pickedPath, type RunAibos } from './workspaces'
 
 // AIBOS Cockpit (mod-aibos-cockpit 0.2.0), Spezifikation: MMC-Cockpit, @Spec/02 mit @Spec/01.
 // Blaupause in $.state, Sammeln, Leiste, Baum. Gesammelt wird nie im Zeichnen und nie im Session-Start
@@ -42,10 +42,18 @@ export const info = atom({ plugin: 'aibos-cockpit', key: 'info' } as const, NO_I
 
 // Menü an der Titelzeile Workspaces; ein Pfad beginnt immer mit `/`, der Schlüssel kann keiner sein.
 const ADD_MENU = '#workspaces'
-// Aufträge ins Eingabefeld, nicht abgeschickt, mit dem Ablauf Plan, dann Ja (F87; Memo 59, B83).
-const ADD_TEXT = 'Nimm einen Workspace in die Workspace-Liste auf: aibos --workspaces add "<pfad>" --plan, nach meinem Ja mit --yes. Pfad: '
-const removeText = (root: string) =>
-  `Nimm den Workspace ${root} aus der Workspace-Liste: aibos --workspaces remove "${root}" --plan, nach meinem Ja mit --yes`
+// Dialoge von macOS für die Workspace-Liste; die Bestätigung im Dialog ist das Ja (Memo 61).
+const OSASCRIPT = '/usr/bin/osascript'
+// Ein Dialog wartet auf den User: höchstens zehn Minuten.
+const DIALOG_TIMEOUT_MS = 600_000
+const ADD_SCRIPT = 'POSIX path of (choose folder with prompt "Workspace hinzufügen")'
+const REMOVE_BUTTON = 'Aus der Liste nehmen'
+// Der Pfad kommt als Argument, nicht im Skript: kein Quoting.
+const REMOVE_SCRIPT = [
+  'on run argv',
+  `button returned of (display dialog "Workspace aus der Liste nehmen?" & return & return & item 1 of argv buttons {"Abbrechen", "${REMOVE_BUTTON}"} default button 2 cancel button 1)`,
+  'end run',
+]
 // Ein Bash-Aufruf, der die Workspace-Liste ändert: am Ende des Zuges sammelt die Mod wie mit ↻.
 const CHANGES_LIST = /\baibos\b.*\s--workspaces\s+(add|remove|--scan|--prune)\b/
 let searchAtTurnEnd = false
@@ -228,10 +236,42 @@ async function toggleAddMenu($: any): Promise<void> {
   await toggleMenu($, ADD_MENU)
 }
 
-/** „Workspace hinzufügen“ und „Aus der Liste nehmen“: Auftrag ins Eingabefeld, nicht abgeschickt (F87). */
-async function fillOrder($: any, text: string): Promise<void> {
+/** Ruft `aibos --workspaces <args> --yes` auf, meldet Fehler als Toast und sammelt neu wie mit ↻. */
+async function changeList($: any, args: string[]): Promise<void> {
+  const home: string = (await $.env.get('HOME')) ?? ''
+  try {
+    const r = await $.process.run([`${home}/.aibos/bin/aibos`, '--workspaces', ...args, '--yes'], { timeoutMs: AIBOS_TIMEOUT_MS })
+    if (r.exitCode !== 0) $.ui.toast(`aibos --workspaces ${args[0]}: ${(r.stderr || r.stdout).trim() || `Exit ${r.exitCode}`}`)
+  } catch (err) {
+    $.ui.toast(`aibos --workspaces ${args[0]}: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  await refresh($)
+}
+
+/** „Workspace hinzufügen“: Ordnerdialog von macOS; nach der Auswahl nimmt aibos den Ordner auf (Memo 61). */
+async function addWorkspace($: any): Promise<void> {
   await closeMenu($)
-  await $.prompt.fill({ text })
+  let r: { exitCode: number; stdout: string }
+  try {
+    r = await $.process.run([OSASCRIPT, '-e', ADD_SCRIPT], { timeoutMs: DIALOG_TIMEOUT_MS })
+  } catch {
+    return
+  }
+  // Abbrechen gibt einen Exit-Code ungleich 0.
+  const path = r.exitCode === 0 ? pickedPath(r.stdout) : ''
+  if (path) await changeList($, ['add', path])
+}
+
+/** „Aus der Liste nehmen“: Ja/Nein-Dialog von macOS mit dem Pfad; bei Ja nimmt aibos ihn heraus (Memo 61). */
+async function removeWorkspace($: any, root: string): Promise<void> {
+  await closeMenu($)
+  let r: { exitCode: number; stdout: string }
+  try {
+    r = await $.process.run([OSASCRIPT, ...REMOVE_SCRIPT.flatMap(line => ['-e', line]), root], { timeoutMs: DIALOG_TIMEOUT_MS })
+  } catch {
+    return
+  }
+  if (r.exitCode === 0 && r.stdout.trim() === REMOVE_BUTTON) await changeList($, ['remove', root])
 }
 
 /** „Info“: Karte mit Pfad, Art, Version; das Remote liest die Mod hier aus `.git/config`, nie beim Zeichnen (F88, F89). */
@@ -344,15 +384,11 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   const root = ln.roots?.find(w => w.root === path)
   let entries: any[]
   if (t.menu === undefined) {
-    // Karte Info: so breit wie der Abschnitt, Zeilen brechen um, nicht gedimmt (Memo 59, B82).
-    entries = (ln.info?.lines ?? []).map((text, i) => (
-      <Text key={`info-${i}`} wrap="wrap">
-        {text}
-      </Text>
-    ))
+    // Die Karte Info steht im Fluss unter ihrer Zeile (infoCard); hier nur die Fläche, die sie schließt.
+    entries = []
   } else if (cardId === ADD_MENU) {
     entries = [
-      <Button key="add-workspace" plain onPress={() => fillOrder($, ADD_TEXT)}>
+      <Button key="add-workspace" plain onPress={() => addWorkspace($)}>
         Workspace hinzufügen
       </Button>,
     ]
@@ -370,7 +406,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
         <Button key={`info:${key}`} plain onPress={() => showInfo($, path)}>
           Info
         </Button>,
-        <Button key={`remove:${key}`} plain onPress={() => fillOrder($, removeText(path))}>
+        <Button key={`remove:${key}`} plain onPress={() => removeWorkspace($, path)}>
           Aus der Liste nehmen
         </Button>,
       )
@@ -378,13 +414,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
   }
   // In der unteren Hälfte des sichtbaren Fensters öffnet die Karte über der Zeile, sonst darunter;
   // das Menü der Titelzeile (menuAt -1) immer darunter.
-  // Breite der Karte Info in Spalten; ihre Höhe zählt die umgebrochenen Zeilen (geschätzt).
-  const infoWidth = Math.max(24, ln.columns - 2)
-  const inner = infoWidth - 4
-  const height =
-    t.menu === undefined
-      ? (ln.info?.lines ?? []).reduce((n, text) => n + Math.max(1, Math.ceil(text.length / inner)), 0) + MENU_ROWS - 1
-      : entries.length + MENU_ROWS - 1
+  const height = entries.length + MENU_ROWS - 1
   const onScreen = ln.before + ln.menuAt - ln.offset
   const top = ln.menuAt >= 0 && onScreen > ln.rows / 2 ? Math.max(0, ln.menuAt - height) : ln.menuAt + 1
   // Unsichtbare Fläche über dem ganzen Baum, unter der Karte: ein Klick daneben schließt das Menü.
@@ -399,6 +429,7 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
       ))}
     </Box>
   )
+  if (t.menu === undefined) return [backdrop]
   return [
     backdrop,
     <Box
@@ -410,7 +441,6 @@ function menuCard($: any, el: any, t: Tree, ln: Lines): any {
       borderStyle="round"
       borderColor={MENU_BORDER}
       backgroundColor={MENU_BG}
-      {...(t.menu === undefined ? { left: 0, width: infoWidth } : {})}
     >
       {entries}
     </Box>,
@@ -604,6 +634,27 @@ function levelRows($: any, el: any, path: string, t: Tree, ln: Lines): any[] {
   return rows
 }
 
+/**
+ * Karte Info im Fluss unter der Zeile ihres Workspace: Sie schiebt die folgenden Zeilen nach unten,
+ * ihre Zeilen brechen um und werden nie abgeschnitten; reicht der Platz nicht, scrollt das Pane (Memo 61, B82).
+ */
+function infoCard(el: any, w: Workspace, t: Tree, ln: Lines): any {
+  if (t.menu !== undefined || ln.info?.id !== w.root) return ''
+  const { Box, Text } = el
+  const lines = ln.info.lines
+  const inner = Math.max(20, ln.columns - 8)
+  ln.n += lines.reduce((n, text) => n + Math.max(1, Math.ceil(text.length / inner)), 0) + MENU_ROWS - 1
+  return (
+    <Box key={scopeOf('info', w.root)} flexDirection="column" paddingX={1} marginLeft={2} borderStyle="round" borderColor={MENU_BORDER} backgroundColor={MENU_BG}>
+      {lines.map((text, i) => (
+        <Text key={`info-${i}`} wrap="wrap">
+          {text}
+        </Text>
+      ))}
+    </Box>
+  )
+}
+
 /** Die Zeilen des Abschnitts Workspaces: je Workspace ein Baum ab seiner Vault-Root. */
 function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[] {
   const { Box, Text } = el
@@ -639,10 +690,12 @@ function workspaceRows($: any, el: any, b: Blueprint, t: Tree, ln: Lines): any[]
           {tipCard(el, tip, line, ln.offset)}
         </Box>,
       )
+      rows.push(infoCard(el, w, t, ln))
       continue
     }
     const isOpen = !!t.open[w.root]
     rows.push(folderRow($, el, w.root, label, t, ln, tip))
+    rows.push(infoCard(el, w, t, ln))
     if (isOpen) {
       rows.push(
         <Box flexDirection="column" paddingLeft={2}>

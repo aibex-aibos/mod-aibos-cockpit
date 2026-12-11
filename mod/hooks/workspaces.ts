@@ -119,3 +119,9 @@ export function infoLines(w: Workspace, home: string, gitConfig: string | null, 
   if (url) lines.push(remoteLine(url))
   return lines
 }
+
+/** Pfad aus `choose folder` von macOS: ohne Zeilenende und ohne `/` am Schluss (Memo 61). */
+export function pickedPath(stdout: string): string {
+  const path = stdout.trim()
+  return path.length > 1 ? path.replace(/\/+$/, '') : path
+}

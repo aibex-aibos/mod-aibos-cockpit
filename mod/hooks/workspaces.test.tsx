@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { cloudService, findHubs, findWorkspaces, infoLines, originUrl, remoteLine, type RunAibos } from './workspaces'
+import { cloudService, findHubs, findWorkspaces, infoLines, originUrl, pickedPath, remoteLine, type RunAibos } from './workspaces'
 
 // Beispielausgabe in der Form von `aibos --workspaces --json` (AIBOS 0.8.0, 2026-12-10), Pfade gekürzt,
 // ergänzt um die Art netz und die Zustände missing und unbound (Spec 02, Tests des Pakets).
@@ -91,4 +91,11 @@ test('originUrl und remoteLine: GitHub kurz, anderer Host mit URL ohne Anmeldeda
 test('infoLines: lokal ohne Version, unbound, ohne Remote', () => {
   const w = { name: '§L', root: '/U/§L', kind: 'lokal', state: 'unbound' } as any
   expect(infoLines(w, '/U', null, 'nicht gebunden')).toEqual(['Pfad: /U/§L', 'Art: lokal', 'Version: ohne Version · nicht gebunden'])
+})
+
+test('pickedPath: Pfad aus choose folder ohne Zeilenende und ohne / am Schluss (Memo 61)', () => {
+  expect(pickedPath('/Users/a/§Vault/\n')).toBe('/Users/a/§Vault')
+  expect(pickedPath('/Users/a/Meine Ablage/§X/')).toBe('/Users/a/Meine Ablage/§X')
+  expect(pickedPath('/\n')).toBe('/')
+  expect(pickedPath('')).toBe('')
 })

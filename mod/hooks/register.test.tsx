@@ -600,23 +600,48 @@ async function withMenuWorkspaces(fn: () => Promise<void>) {
   }
 }
 
-test('Menü der Titelzeile: ⋯ klappt Workspaces auf, „Workspace hinzufügen“ füllt den Auftrag ein', async ($, on) => {
-  const { calls } = await started($, on)
+const ADD_KEY = '-e POSIX path of (choose folder with prompt "Workspace hinzufügen")'
+const removeKey = (path: string) =>
+  [
+    '-e on run argv',
+    '-e button returned of (display dialog "Workspace aus der Liste nehmen?" & return & return & item 1 of argv buttons {"Abbrechen", "Aus der Liste nehmen"} default button 2 cancel button 1)',
+    '-e end run',
+    path,
+  ].join(' ')
+
+test('Menü der Titelzeile: ⋯ klappt Workspaces auf, „Workspace hinzufügen“ öffnet den Ordnerdialog (Memo 61)', async ($, on) => {
+  const { calls, clock } = await started($, on)
   const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
   expect(await ui.find({ key: 'dir:/v' })).toBeFalsy()
   await ui.press({ key: 'menu:#workspaces' })
   expect(await ui.find({ key: 'dir:/v' })).toBeTruthy()
   expect(await ui.find({ key: 'add-workspace' })).toBeTruthy()
   calls.length = 0
-  await ui.press({ key: 'add-workspace' })
-  expect(calls).toEqual(['fill Nimm einen Workspace in die Workspace-Liste auf: aibos --workspaces add "<pfad>" --plan, nach meinem Ja mit --yes. Pfad: '])
-  expect(await ui.find({ key: 'add-workspace' })).toBeFalsy()
+  JSON_OUT[ADD_KEY] = '/neu/§Vault/\n'
+  try {
+    await ui.press({ key: 'add-workspace' })
+    await clock.settle()
+    expect(calls[0]).toBe(`run /usr/bin/osascript ${ADD_KEY} @ undefined`)
+    expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces add /neu/§Vault --yes @ undefined')
+    expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces --json @ /v')
+    expect(calls.some(c => c.startsWith('fill'))).toBe(false)
+    expect(await ui.find({ key: 'add-workspace' })).toBeFalsy()
+    // Abbrechen: osascript gibt nichts aus, aibos wird nicht gerufen.
+    JSON_OUT[ADD_KEY] = ''
+    calls.length = 0
+    await ui.press({ key: 'menu:#workspaces' })
+    await ui.press({ key: 'add-workspace' })
+    await clock.settle()
+    expect(calls.some(c => c.includes('--workspaces add'))).toBe(false)
+  } finally {
+    delete JSON_OUT[ADD_KEY]
+  }
   await ui.unmount()
 })
 
 test('Menü eines Workspace: Session starten, Info, Aus der Liste nehmen; fehlender ohne Session starten', async ($, on) => {
   await withMenuWorkspaces(async () => {
-    const { calls } = await started($, on)
+    const { calls, clock } = await started($, on)
     const ui = await $.ui.mount({ ...PANE_PROPS, surface: 'desktop' })
     await ui.press({ key: 'chevron-workspaces' })
     await ui.press({ key: 'menu:/v' })
@@ -627,9 +652,23 @@ test('Menü eines Workspace: Session starten, Info, Aus der Liste nehmen; fehlen
     expect(await ui.find({ key: 'start:/f' })).toBeFalsy()
     expect(await ui.find({ key: 'info:/f' })).toBeTruthy()
     calls.length = 0
-    await ui.press({ key: 'remove:/f' })
-    expect(calls).toEqual(['fill Nimm den Workspace /f aus der Workspace-Liste: aibos --workspaces remove "/f" --plan, nach meinem Ja mit --yes'])
-    expect(await ui.find({ key: 'remove:/f' })).toBeFalsy()
+    JSON_OUT[removeKey('/f')] = 'Aus der Liste nehmen\n'
+    try {
+      await ui.press({ key: 'remove:/f' })
+      await clock.settle()
+      expect(calls[0]).toBe(`run /usr/bin/osascript ${removeKey('/f')} @ undefined`)
+      expect(calls).toContain('run /h/.aibos/bin/aibos --workspaces remove /f --yes @ undefined')
+      expect(await ui.find({ key: 'remove:/f' })).toBeFalsy()
+      // Abbrechen: kein Aufruf von aibos.
+      JSON_OUT[removeKey('/f')] = ''
+      calls.length = 0
+      await ui.press({ key: 'menu:/f' })
+      await ui.press({ key: 'remove:/f' })
+      await clock.settle()
+      expect(calls.some(c => c.includes('--workspaces remove'))).toBe(false)
+    } finally {
+      delete JSON_OUT[removeKey('/f')]
+    }
     await ui.unmount()
   })
 })

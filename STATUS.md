@@ -18,3 +18,5 @@ Umsetzungsplan: Konzept-Repo MMC-Cockpit, Memo 48, freigegeben in Memo 49.
 | 12 | Release-Kandidat `v0.2.0-rc3` | ☑ | `version: 0.2.0-rc3` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc3` annotiert mit Verweis auf Memos 48, 54, 59 |
 | 13 | Startzustand der Leiste | ☑ | Auftrag nach `v0.2.0-rc3` (Memo 60): beim Öffnen nur Projekt aufgeklappt, Atom `sections-6`; 55 Tests grün, `validate` bestanden |
 | 14 | Release-Kandidat `v0.2.0-rc4` | ☑ | `version: 0.2.0-rc4` im Manifest, `plugin.json` `0.2.0`; Tag `v0.2.0-rc4` annotiert mit Verweis auf Memos 48, 54, 59, 60 |
+| 15 | Dialoge und Info-Karte | ☑ | Abnahme `v0.2.0-rc4` (Memo 61), Probe und Bericht Memo 62: Hinzufügen und Wegnehmen mit Dialog von macOS und `aibos --workspaces add\|remove --yes`; Info-Karte im Fluss unter der Zeile (B82); 56 Tests grün, `validate` bestanden |
+| 16 | Release-Kandidat `v0.2.0-rc5` | ☐ | |
